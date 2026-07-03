@@ -673,7 +673,13 @@ function renderTable(){
   const rows=currentRows(view);
   const openN=e.rows.filter(e.open).length, tot=e.rows.length;
   let body;
-  if(!rows.length){ body=`<div class="empty">Nothing matches.</div>`; }
+  if(!rows.length){
+    const anyF=Object.values(st.filters).some(s=>s&&s.size)||st.q;
+    const hidden=(!state.showClosed&&!anyF)?(tot-openN):0;
+    body = hidden>0
+      ? `<div class="empty">No open ${e.title.toLowerCase()} — <b>${hidden}</b> closed/retired hidden. <a id="revealClosed" style="cursor:pointer;color:var(--accent)">Show all ${tot} ↦</a></div>`
+      : `<div class="empty">Nothing matches.</div>`;
+  }
   else {
     const ths=e.cols.map(c=>{
       const a=(st.sortK===c.k)?`<span class="arrow">${st.dir>0?'▲':'▼'}</span>`:'';
@@ -693,13 +699,36 @@ const cap=s=>({wtype:'Type',topic_id:'Topic',last_status:'Last',source_issue:'So
   || s.replace(/_/g,' ').replace(/^\w/,c=>c.toUpperCase()));
 
 /* ---------- overview ---------- */
-function bars(items){ const max=Math.max(1,...items.map(i=>i.value));
+function bars(items){ if(!items.length) return '<span class="muted" style="font-size:12.5px">— none —</span>';
+  const max=Math.max(1,...items.map(i=>i.value));
   return `<div>`+items.map(i=>`<div class="bar"><span class="bl">${esc(i.label||'(none)')}</span>
     <span class="bt"><span class="bf ${i.cls||''}" style="width:${(i.value/max*100).toFixed(1)}%"></span></span>
     <span class="bv">${i.value}</span></div>`).join('')+`</div>`; }
 function groupBy(rows, key){ const m=new Map(); rows.forEach(r=>{const v=norm(r[key]);m.set(v,(m.get(v)||0)+1);}); return m; }
 function sevBars(rows){ const m=groupBy(rows,'severity');
   return ['Critical','High','Medium','Low'].filter(s=>m.get(s)).map(s=>({label:s,value:m.get(s),cls:'c-'+s.toLowerCase()})); }
+// value synthesis (mirrors review-coverage.ps1 impact) — computed client-side from DATA
+const _tparse=s=>{ if(!has(s)) return null; const t=Date.parse(String(s).replace(' ','T')); return isNaN(t)?null:t; };
+const _avgMin=(rows,a,b)=>{ const xs=[]; rows.forEach(r=>{ const x=_tparse(r[a]), y=_tparse(r[b]); if(x!=null&&y!=null&&y>=x) xs.push((y-x)/60000); }); return xs.length?Math.round(xs.reduce((p,q)=>p+q,0)/xs.length):null; };
+const fmtMin=m=> m==null?'n/a' : m<90?`${m}m`:`${(m/60).toFixed(1)}h`;
+function computeImpact(){
+  const D=DATA, done=r=>r.status==='merged'||r.status==='retired';
+  const wtDone=D.worktrees.filter(done);
+  const byBatch={}; D.worktrees.forEach(w=>{ if(has(w.batch)) byBatch[w.batch]=(byBatch[w.batch]||0)+1; });
+  const closed=D.issues.filter(i=>i.status==='closed');
+  return {
+    issuesClosed: closed.length,
+    prs: new Set(wtDone.filter(w=>has(w.pr)).map(w=>String(w.pr))).size,
+    wtDone: wtDone.length, batches: D.batches.length,
+    peak: Math.max(0, ...Object.values(byBatch)),
+    necGates: D.consults.filter(c=>c.area==='product-necessity').length,
+    overrides: D.consults.filter(c=>slug(c.followed)==='overridden').length,
+    hubFixes: D.hubfindings.filter(h=>h.status==='resolved').length,
+    findingsTotal: D.findings.length, findingsFixed: D.findings.filter(f=>f.status==='completed').length,
+    recsTotal: D.recommendations.length, recsFiled: D.recommendations.filter(r=>r.status==='filed').length,
+    avgCyc: _avgMin(closed,'synced_at','updated_at'), avgAppr: _avgMin(D.issues,'reviewed_at','approved_at')
+  };
+}
 function renderOverview(){
   const oi=DATA.issues.filter(ENTITIES.issues.open), of=DATA.findings.filter(ENTITIES.findings.open),
         orc=DATA.recommendations.filter(ENTITIES.recommendations.open), ow=DATA.worktrees.filter(ENTITIES.worktrees.open);
@@ -725,8 +754,17 @@ function renderOverview(){
   const attn=(title,arr,fmt)=>`<div class="card"><h3>${title} <span style="color:#c8cdd6;font-weight:400">${arr.length}</span></h3>
     <div class="attn">${arr.length?arr.map(fmt).join(''):'<span class="muted" style="font-size:12.5px">— none —</span>'}</div></div>`;
 
+  const im=computeImpact();
+  const narrative=`In this window the hub took <b>${im.issuesClosed}</b> issue(s) filed→merged (avg <b>${fmtMin(im.avgCyc)}</b> each, ~${fmtMin(im.avgAppr)} your approval gate), shipped <b>${im.prs}</b> PR(s) across <b>${im.batches}</b> batch(es) at up to <b>${im.peak}-wide</b> parallelism, ran <b>${im.necGates}</b> necessity gate(s) before any code, and fixed <b>${im.hubFixes}</b> problem(s) in its own tooling.`;
+  const istat=(v,l)=>`<div style="text-align:center;padding:2px 16px"><div style="font-size:22px;font-weight:700;color:#1c2330;line-height:1.1">${v}</div><div style="font-size:10.5px;color:var(--muted);margin-top:2px">${l}</div></div>`;
+  const impactBand=`<div class="card" style="margin:0 0 16px;border-left:3px solid var(--accent)">
+      <h3>✨ What your hub has done</h3>
+      <div style="font-size:13px;color:#33405a;margin-bottom:11px">${narrative}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:2px;border-top:1px solid var(--line2);padding-top:11px">${
+        istat(im.issuesClosed,'issues shipped')+istat(im.prs,'PRs merged')+istat(im.peak+'-wide','peak parallel')+istat(fmtMin(im.avgCyc),'avg cycle')+istat(im.necGates,'necessity gates')+istat(im.findingsTotal+im.recsTotal,'quality items')+istat(im.hubFixes,'hub self-fixes')}</div></div>`;
   document.getElementById('main').innerHTML=`<div class="view">
     <div class="vhead"><h2>▤ Overview</h2><span class="desc">open items shown; toggle "show closed" for the full history</span></div>
+    ${impactBand}
     <div class="tiles">${tiles}</div>
     <div class="cards">
       <div class="card"><h3>Findings by severity</h3>${bars(sevBars(of))||'<span class="muted">none</span>'}</div>
@@ -771,6 +809,16 @@ const DETAIL = {
     const owns=ts.filter(t=>t.ownership==='owns').map(t=>t.path), reads=ts.filter(t=>t.ownership!=='owns').map(t=>t.path);
     const ovl=[...(issueOverlaps.get(num)||new Set())];
     const wts=wtByIssue.get(num)||[];
+    // journey (activity-as-story): the issue's lifecycle from its own timestamps + its worktree's events
+    const jev=[];
+    if(has(r.synced_at)) jev.push({at:r.synced_at, ev:'filed / synced', d:'origin: '+(r.origin||'?')});
+    if(has(r.reviewed_at)) jev.push({at:r.reviewed_at, ev:'reviewed', d:'scope + owned paths recorded'});
+    if(has(r.approved_at)) jev.push({at:r.approved_at, ev:'approved', d:'cleared the worktree gate'});
+    wts.forEach(w=>{ (actByWt.get(w.name)||[]).forEach(a=>{ if(/^(register|progress|spec-gate|pr-open|merged|retired|blocked|recommend)/.test(a.event)) jev.push({at:a.at, ev:a.event, d:a.detail, wt:w.name}); }); });
+    if(r.status==='closed'&&has(r.updated_at)) jev.push({at:r.updated_at, ev:'closed', d:''});
+    jev.sort((a,b)=>(a.at<b.at?-1:a.at>b.at?1:0));
+    const journey = jev.length ? `<div class="dsec"><h4>Journey <span style="color:#c8cdd6">${jev.length}</span></h4><div class="tl">`+
+      jev.map(e=>`<div class="ev"><b>${esc(e.ev)}</b>${has(e.d)?' — '+esc(e.d):''}${e.wt?` <span class="kk" style="color:#8a94a4">· ${esc(e.wt)}</span>`:''}<span class="when">${esc(e.at)}</span></div>`).join('')+`</div></div>` : '';
     return { kind:'Issue', title:`#${r.num} · ${r.title}`, gh:issueUrl(r.num),
       html: fields([
         ['Origin',badge(r.origin,'bd'),true],['Severity',badge(r.severity,'sev'),true],
@@ -785,7 +833,8 @@ const DETAIL = {
       + chipRow('Consults on this issue', (consultByIssue.get(num)||[]).map(c=>chip('consult',c.id,c.expert+(has(c.followed)?' · '+c.followed:''),c.area)).join(''))
       + chipRow('Source', [
           has(r.finding_id)?chip('finding',r.finding_id,'finding #'+r.finding_id,'from'):'',
-          has(r.recommendation_id)?chip('rec',r.recommendation_id,'rec #'+r.recommendation_id,'from'):'' ].join('')) };
+          has(r.recommendation_id)?chip('rec',r.recommendation_id,'rec #'+r.recommendation_id,'from'):'' ].join(''))
+      + journey };
   },
   finding(r){
     const id=String(r.id);
@@ -958,6 +1007,7 @@ document.addEventListener('click',e=>{
   if(e.target.id==='dx'){ closeDrawer(); return; }
   if(e.target.id==='dback'){ drawerBack(); return; }
   if(e.target.id==='clearf'){ const st=state[state.view]; st.filters={}; st.q=''; renderView(); return; }
+  if(e.target.id==='revealClosed'){ state.showClosed=true; const sc=document.getElementById('showClosed'); if(sc) sc.checked=true; renderSide(); renderView(); return; }
   const th=e.target.closest('th[data-k]'); if(th){ const st=state[state.view];
     if(st.sortK===th.dataset.k) st.dir*=-1; else { st.sortK=th.dataset.k; st.dir=1; } renderTable(); return; }
   const tr=e.target.closest('tr[data-key]'); if(tr){ openEntity(VIEW_TYPE[state.view], tr.dataset.key); return; }

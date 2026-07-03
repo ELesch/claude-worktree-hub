@@ -81,7 +81,9 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── launch-recon-fleet.ps1   <- helper: launch a FLEET of recon worktrees (one per surface) for a token burst
 ├── review-coverage.ps1      <- helper: SQLite coverage ledger (topics/findings/activity) + scheduler
 ├── ledger-to-html.ps1       <- helper: render the OPEN ledger items (issues/findings/recs/worktrees) to ONE self-contained HTML dashboard + open in Chrome
-├── ledger-explorer.ps1      <- helper: render the ENTIRE ledger (all tables) to ONE interactive offline HTML explorer (per-entity faceted views + a click-to-traverse detail drawer) + open in Chrome
+├── ledger-explorer.ps1      <- helper: render the ENTIRE ledger (all tables) to ONE interactive offline HTML explorer (per-entity faceted views + a click-to-traverse detail drawer; Overview IMPACT band + per-issue JOURNEY) + open in Chrome
+├── hub-digest.ps1           <- helper: one-screen shareable digest of hub activity + VALUE (narrative + impact/velocity boxes; -Markdown to paste to a teammate)
+├── watch-ledger.ps1         <- helper: background watcher — regenerate the explorer/dashboard HTML whenever the ledger changes (loops every 60s; -Once for a per-minute scheduled task)
 ├── hub-lib.ps1              <- shared functions for the helpers (issue bundle, slug, images)
 ├── ledger-lib.ps1          <- shared: q + Get-IssueClusterPlan + ConvertTo-BatchSets + Get-BatchFirePlan (dot-sourced by review-coverage.ps1 + new-batch.ps1)
 ├── main\                    <- base worktree, tracks the default branch
@@ -160,6 +162,8 @@ fan-out (one subagent per finding); it writes only verdicts/links to the ledger,
 .\review-coverage.ps1 due  -N 8                              # what's due now (priority x staleness)
 .\review-coverage.ps1 run  -N 3                              # launch recon for the top-3 due topics
 .\review-coverage.ps1 report                                 # coverage %, oldest unreviewed, by area
+.\review-coverage.ps1 impact                                 # the hub's VALUE from the ledger (shipped / quality caught / work avoided / parallelism / coverage) as a shareable box-table
+.\review-coverage.ps1 velocity                               # cycle-time (filed->reviewed->approved->merged) + throughput + open backlog, from the issue timestamps
 .\review-coverage.ps1 status                                 # recent activity across ALL worktrees
 .\review-coverage.ps1 findings -Unverified                   # the verify QUEUE (proposed findings not yet verified)
 .\review-coverage.ps1 verify -Id 81 -Verdict still-valid -Severity High -Scope '<files+effort>' -Note '<evidence>' [-Related '93' -DependsOn '..' -FixedBy 'PR #N' -Confidence high -Dismiss]
@@ -168,7 +172,9 @@ fan-out (one subagent per finding); it writes only verdicts/links to the ledger,
 .\review-coverage.ps1 resolve -Id 81 -Issue 701              # stamp completed_at + status=completed when the fix merges
 .\review-coverage.ps1 monitor                                # live status of EVERY worktree + pending follow-ups + recent consults
 .\ledger-to-html.ps1                                         # render ALL open items -> ONE self-contained HTML dashboard + open in Chrome (-NoOpen to just write it)
-.\ledger-explorer.ps1                                        # DEEP counterpart: the ENTIRE ledger (every table) as ONE interactive offline HTML explorer -- sidebar per entity, faceted filters, click-to-traverse detail drawer (-NoOpen to just write it)
+.\ledger-explorer.ps1                                        # DEEP counterpart: the ENTIRE ledger (every table) as ONE interactive offline HTML explorer -- sidebar per entity, faceted filters, click-to-traverse detail drawer, Overview IMPACT band + per-issue JOURNEY timeline (-NoOpen to just write it)
+.\hub-digest.ps1 [-Markdown]                                 # one-screen shareable digest: plain-English narrative + the impact & velocity boxes (-Markdown = paste-ready; -NoBoxes = narrative only)
+.\watch-ledger.ps1 [-IncludeDashboard]                       # background watcher: regenerate the explorer (+ -IncludeDashboard the open-items dashboard) whenever the ledger DB changes; loops every 60s (-Once = one-shot for a scheduled task)
 .\review-coverage.ps1 recommendations ; .\review-coverage.ps1 file-rec -Id 3   # solver follow-up triage -> GH issue
 # --- hub findings (problems with the hub's OWN prompts/config/scripts/memory/env) ---
 .\review-coverage.ps1 hubfind -Worktree <folder|orchestrator> -Category <env|tool|prompt|config|memory|other> -Title '..' -Detail '..' [-Severity ..]   # log one (any worktree or the orchestrator)
