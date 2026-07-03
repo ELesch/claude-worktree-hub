@@ -849,6 +849,7 @@ Describe 'project new / list' {
         $db = New-TempDb
         & $script:rc project new -DbPath $db -Slug 'neon-snake' -Name 'Neon Snake game' -Intent 'ship a playable game' | Out-Null
         (& sqlite3 -separator '|' $db "SELECT slug,name,status,repo_kind FROM project WHERE slug='neon-snake';") | Should -Be 'neon-snake|Neon Snake game|planning|existing'
+        (& sqlite3 $db "SELECT intent FROM project WHERE slug='neon-snake';") | Should -Be 'ship a playable game'
     }
     It 'records repo_kind=new when requested' {
         $db = New-TempDb
@@ -858,6 +859,11 @@ Describe 'project new / list' {
     It 'throws without -Name' {
         $db = New-TempDb
         { & $script:rc project new -DbPath $db -Slug 'x' } | Should -Throw
+    }
+    It 'throws on a duplicate slug' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        { & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1 again' } | Should -Throw
     }
     It 'writes a project activity row' {
         $db = New-TempDb
@@ -878,6 +884,10 @@ Describe 'project set / show' {
         & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
         & $script:rc project set -DbPath $db -Slug 'p1' -Synopsis 'a game' | Out-Null
         (& sqlite3 -separator '|' $db "SELECT status,synopsis FROM project WHERE slug='p1';") | Should -Be 'planning|a game'
+    }
+    It 'set throws when the project does not exist' {
+        $db = New-TempDb
+        { & $script:rc project set -DbPath $db -Slug 'ghost' -Synopsis 'x' } | Should -Throw
     }
     It 'set -Status transitions the project' {
         $db = New-TempDb

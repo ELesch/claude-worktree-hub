@@ -545,6 +545,7 @@ FROM batch b ORDER BY b.id DESC LIMIT $N;
         switch ($Sub) {
             'new' {
                 if (-not $Slug -or -not $Name) { throw "project new requires -Slug and -Name" }
+                if (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';") { throw "project '$Slug' already exists" }
                 $rk = if ($RepoKind) { q $RepoKind } else { 'existing' }
                 Exec "INSERT INTO project(slug,name,intent,repo_kind) VALUES('$(q $Slug)','$(q $Name)','$(q $Intent)','$rk');"
                 $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
@@ -563,6 +564,7 @@ FROM project p ORDER BY p.id DESC LIMIT $N;
             }
             'set' {
                 if (-not $Slug) { throw "project set requires -Slug" }
+                if (-not (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")) { throw "no project with slug '$Slug'" }
                 $sets = @("updated_at=datetime('now')")
                 if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
                 if ($Synopsis) { $sets += "synopsis='$(q $Synopsis)'" }
@@ -597,6 +599,7 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
             'set-spec' {
                 if (-not $Slug -or -not $File) { throw "project set-spec requires -Slug and -File <path>" }
                 if (-not (Test-Path $File)) { throw "spec file not found: $File" }
+                if (-not (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")) { throw "no project with slug '$Slug'" }
                 $content = Get-Content -Raw -Path $File
                 Exec "UPDATE project SET spec='$(q $content)', updated_at=datetime('now') WHERE slug='$(q $Slug)';"
                 Write-Host "project '$Slug' spec set ($("$content".Length) chars)." -ForegroundColor Green
@@ -604,6 +607,7 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
             'set-plan' {
                 if (-not $Slug -or -not $File) { throw "project set-plan requires -Slug and -File <path>" }
                 if (-not (Test-Path $File)) { throw "plan file not found: $File" }
+                if (-not (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")) { throw "no project with slug '$Slug'" }
                 $content = Get-Content -Raw -Path $File
                 Exec "UPDATE project SET plan='$(q $content)', updated_at=datetime('now') WHERE slug='$(q $Slug)';"
                 Write-Host "project '$Slug' plan set ($("$content".Length) chars)." -ForegroundColor Green
