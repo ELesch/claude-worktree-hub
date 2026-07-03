@@ -395,7 +395,7 @@ Describe 'project set-spec / set-plan (file import)' {
         $f = Join-Path $TestDrive 'plan.md'
         Set-Content -Path $f -Value 'phase 1: scaffold'
         & $script:rc project set-plan -DbPath $db -Slug 'p1' -File $f | Out-Null
-        (& sqlite3 $db "SELECT plan FROM project WHERE slug='p1';") | Should -Match 'scaffold'
+        ((& sqlite3 $db "SELECT plan FROM project WHERE slug='p1';") -join "`n") | Should -Match 'scaffold'
     }
     It 'throws when the file does not exist' {
         $db = New-TempDb
