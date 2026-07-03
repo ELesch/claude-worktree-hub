@@ -871,3 +871,41 @@ Describe 'project new / list' {
         $out | Should -Match 'p1'
     }
 }
+
+Describe 'project set / show' {
+    It 'set does NOT change status unless -Status is bound (guards the proposed default)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Synopsis 'a game' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT status,synopsis FROM project WHERE slug='p1';") | Should -Be 'planning|a game'
+    }
+    It 'set -Status transitions the project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Status plan-gate | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'plan-gate'
+    }
+    It 'set -Worktree records the planner worktree' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Worktree 'planner-p1' | Out-Null
+        (& sqlite3 $db "SELECT planner_worktree FROM project WHERE slug='p1';") | Should -Be 'planner-p1'
+    }
+    It 'show renders the project with its phases and tasks' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'Scaffold');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name) VALUES(1,1,'init repo');" | Out-Null
+        $out = (& $script:rc project show -DbPath $db -Slug 'p1' 6>&1) -join "`n"
+        $out | Should -Match 'Scaffold'
+        $out | Should -Match 'init repo'
+    }
+    It 'plan renders the spec and plan text' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & sqlite3 $db "UPDATE project SET spec='the-spec-body', plan='the-plan-body' WHERE slug='p1';" | Out-Null
+        $out = (& $script:rc project plan -DbPath $db -Slug 'p1' 6>&1) -join "`n"
+        $out | Should -Match 'the-spec-body'
+        $out | Should -Match 'the-plan-body'
+    }
+}

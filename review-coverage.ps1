@@ -561,6 +561,39 @@ SELECT p.slug, substr(p.name,1,28) AS name, p.status,
 FROM project p ORDER BY p.id DESC LIMIT $N;
 "@
             }
+            'set' {
+                if (-not $Slug) { throw "project set requires -Slug" }
+                $sets = @("updated_at=datetime('now')")
+                if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
+                if ($Synopsis) { $sets += "synopsis='$(q $Synopsis)'" }
+                if ($Worktree) { $sets += "planner_worktree='$(q $Worktree)'" }
+                if ($Note) { $sets += "notes='$(q $Note)'" }
+                Exec "UPDATE project SET $($sets -join ', ') WHERE slug='$(q $Slug)';"
+                $chg = if ($PSBoundParameters.ContainsKey('Status')) { " -> $(q $Status)" } else { '' }
+                Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','set','$(q $Slug)$chg');"
+                Write-Host "project '$Slug' updated." -ForegroundColor Green
+            }
+            'show' {
+                if (-not $Slug) { throw "project show requires -Slug" }
+                Query "SELECT slug, name, status, repo_kind, COALESCE(synopsis,'') AS synopsis, COALESCE(planner_worktree,'') AS planner FROM project WHERE slug='$(q $Slug)';"
+                Write-Host "`n-- phases --" -ForegroundColor DarkGray
+                Query "SELECT position AS pos, name, status, COALESCE(goal,'') AS goal FROM phase WHERE project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY position;"
+                Write-Host "`n-- tasks --" -ForegroundColor DarkGray
+                Query @"
+SELECT ph.position AS ph, t.id, substr(t.name,1,30) AS name, t.track, t.status, COALESCE(t.worktree,'') AS worktree, COALESCE(t.pr,'') AS pr
+FROM task t JOIN phase ph ON ph.id=t.phase_id
+WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.position, t.id;
+"@
+                Write-Host "`n-- spec (first 400 chars) --" -ForegroundColor DarkGray
+                Query "SELECT COALESCE(substr(spec,1,400),'(none)') AS spec FROM project WHERE slug='$(q $Slug)';"
+            }
+            'plan' {
+                if (-not $Slug) { throw "project plan requires -Slug" }
+                Write-Host "=== SPEC ===" -ForegroundColor Cyan
+                Query "SELECT COALESCE(spec,'(no spec)') AS spec FROM project WHERE slug='$(q $Slug)';"
+                Write-Host "`n=== PLAN ===" -ForegroundColor Cyan
+                Query "SELECT COALESCE(plan,'(no plan)') AS plan FROM project WHERE slug='$(q $Slug)';"
+            }
             default { Write-Host "project sub-commands: new -Slug s -Name n [-Intent i -RepoKind existing|new] | set -Slug s [...] | set-spec/set-plan -Slug s -File f | approve -Slug s | show -Slug s | list | plan -Slug s" }
         }
     }
