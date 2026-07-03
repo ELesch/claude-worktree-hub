@@ -270,6 +270,23 @@ Describe 'halted-unnecessary worktree status' {
     }
 }
 
+Describe 'code-review consult convention' {
+    It 'records a hub-reviewer pre-PR review under area=code-review' {
+        $db = New-TempDb
+        & $script:rc consult -DbPath $db -Worktree 'issue-42-x' -Expert hub-reviewer -Area code-review `
+            -Question 'Pre-PR review of the diff for #42' -Advice 'ship, 0 defects, acceptance 3/3' -Decision 'opened PR' -Followed yes -Issue 42 | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT expert,area,followed,issue FROM consult WHERE id=1;") |
+            Should -Be 'hub-reviewer|code-review|yes|42'
+    }
+    It 'captures a fix-first review the solver resolved (verdict lives in advice)' {
+        $db = New-TempDb
+        & $script:rc consult -DbPath $db -Worktree 'issue-7-x' -Expert hub-reviewer -Area code-review `
+            -Question 'Pre-PR review of the diff for #7' -Advice 'fix-first: null-deref in parse()' -Decision 'fixed 1 defect + re-verified' -Followed yes -Issue 7 | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT area,advice FROM consult WHERE id=1;") |
+            Should -Be 'code-review|fix-first: null-deref in parse()'
+    }
+}
+
 Describe 'issue clusters' {
     It 'prints the header, writes one activity row, and mutates nothing else (empty ledger)' {
         $db = New-TempDb
