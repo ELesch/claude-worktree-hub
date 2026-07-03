@@ -210,3 +210,96 @@ function Get-BatchFirePlan {
     }
     @($out)
 }
+
+# Read-only: synthesize the hub's VALUE/impact from the ledger — what it SHIPPED, the quality it CAUGHT,
+# the work it AVOIDED, the PARALLELISM it gained, and coverage. Returns a flat pscustomobject; rendered by
+# 'review-coverage.ps1 impact' and reused by hub-digest.ps1. Every field is a plain count (0 when empty).
+function Get-ImpactMetrics([string]$Db) {
+    $I = { param($sql) $r = (& sqlite3 $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { 0 } else { [int]$r } }
+    $done = "('merged','retired')"
+
+    # --- shipped ---
+    $issuesClosed = & $I "SELECT count(*) FROM issue WHERE review_status='closed';"
+    $issuesShipped = & $I "SELECT count(DISTINCT n) FROM (SELECT issue AS n FROM worktree WHERE status IN $done AND issue IS NOT NULL UNION SELECT wi.issue_number FROM worktree_issue wi JOIN worktree w ON w.name=wi.worktree WHERE w.status IN $done);"
+    $prsMerged = & $I "SELECT count(DISTINCT pr) FROM worktree WHERE pr IS NOT NULL AND pr!='' AND status IN $done;"
+    $wtDone = & $I "SELECT count(*) FROM worktree WHERE status IN $done;"
+    $batchesRun = & $I "SELECT count(*) FROM batch;"
+    $batchesDone = & $I "SELECT count(*) FROM batch WHERE status IN $done;"
+
+    # --- quality caught ---
+    $fTotal = & $I "SELECT count(*) FROM finding;"
+    $fVerified = & $I "SELECT count(*) FROM finding WHERE verified_at IS NOT NULL;"
+    $fFixed = & $I "SELECT count(*) FROM finding WHERE status='completed';"
+    $fMoot = & $I "SELECT count(*) FROM finding WHERE verdict IN ('already-fixed','out-of-scope');"
+    $fBugs = & $I "SELECT count(*) FROM finding WHERE lower(category)='bug';"
+    $rTotal = & $I "SELECT count(*) FROM recommendation;"
+    $rFiled = & $I "SELECT count(*) FROM recommendation WHERE status='filed';"
+    $rOpen = & $I "SELECT count(*) FROM recommendation WHERE status='proposed';"
+    $hubFixes = & $I "SELECT count(*) FROM hubfinding WHERE status='resolved';"
+    $hubOpen = & $I "SELECT count(*) FROM hubfinding WHERE status='open';"
+
+    # --- work avoided ---
+    $halts = & $I "SELECT count(*) FROM worktree WHERE status='halted-unnecessary';"
+    $necGates = & $I "SELECT count(*) FROM consult WHERE area='product-necessity';"
+    $necOverride = & $I "SELECT count(*) FROM consult WHERE area='product-necessity' AND followed='overridden';"
+    $consultsTotal = & $I "SELECT count(*) FROM consult;"
+    $consultsOverride = & $I "SELECT count(*) FROM consult WHERE followed='overridden';"
+
+    # --- parallelism ---
+    $peakWave = & $I "SELECT COALESCE(MAX(c),0) FROM (SELECT count(*) c FROM worktree WHERE batch IS NOT NULL GROUP BY batch);"
+    $parallelSessions = & $I "SELECT count(*) FROM worktree WHERE batch IS NOT NULL;"
+
+    # --- coverage ---
+    $topics = & $I "SELECT count(*) FROM topic;"
+    $topicsReviewed = & $I "SELECT count(*) FROM topic WHERE last_run_at IS NOT NULL;"
+
+    [pscustomobject]@{
+        IssuesClosed = $issuesClosed; IssuesShipped = $issuesShipped; PrsMerged = $prsMerged
+        WorktreesDone = $wtDone; BatchesRun = $batchesRun; BatchesDone = $batchesDone
+        FindingsTotal = $fTotal; FindingsVerified = $fVerified; FindingsFixed = $fFixed
+        FindingsMoot = $fMoot; FindingsBugs = $fBugs
+        RecsTotal = $rTotal; RecsFiled = $rFiled; RecsOpen = $rOpen
+        HubSelfFixes = $hubFixes; HubOpen = $hubOpen
+        NecessityHalts = $halts; NecessityGates = $necGates; NecessityOverrides = $necOverride
+        ConsultsTotal = $consultsTotal; ConsultsOverridden = $consultsOverride
+        PeakWave = $peakWave; ParallelSessions = $parallelSessions
+        TopicsTotal = $topics; TopicsReviewed = $topicsReviewed
+        CoveragePct = if ($topics) { [int]([math]::Round($topicsReviewed / $topics * 100)) } else { 0 }
+    }
+}
+
+# Read-only: flow/cycle-time metrics from the issue timestamps (synced -> reviewed -> approved -> merged)
+# plus throughput and current backlog. Durations are AVG minutes (null when no sample). Reused by hub-digest.ps1.
+function Get-VelocityMetrics([string]$Db) {
+    $F = { param($sql) $r = (& sqlite3 $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { $null } else { [double]$r } }
+    $I = { param($sql) $r = (& sqlite3 $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { 0 } else { [int]$r } }
+
+    # avg stage durations (minutes) over issues that have both endpoints
+    $reviewMin = & $F "SELECT AVG((julianday(reviewed_at)-julianday(synced_at))*1440) FROM issue WHERE synced_at IS NOT NULL AND reviewed_at IS NOT NULL;"
+    $approveMin = & $F "SELECT AVG((julianday(approved_at)-julianday(reviewed_at))*1440) FROM issue WHERE reviewed_at IS NOT NULL AND approved_at IS NOT NULL;"
+    $buildMin = & $F "SELECT AVG((julianday(updated_at)-julianday(approved_at))*1440) FROM issue WHERE approved_at IS NOT NULL AND review_status='closed';"
+    $cycleMin = & $F "SELECT AVG((julianday(updated_at)-julianday(synced_at))*1440) FROM issue WHERE synced_at IS NOT NULL AND review_status='closed';"
+
+    # samples / throughput
+    $reviewed = & $I "SELECT count(*) FROM issue WHERE reviewed_at IS NOT NULL;"
+    $approved = & $I "SELECT count(*) FROM issue WHERE approved_at IS NOT NULL;"
+    $closed = & $I "SELECT count(*) FROM issue WHERE review_status='closed';"
+    $span = & $F "SELECT (julianday(MAX(at))-julianday(MIN(at))) FROM activity;"   # days of hub history
+
+    # backlog now (open work)
+    $blIssues = & $I "SELECT count(*) FROM issue WHERE review_status NOT IN ('closed','dismissed');"
+    $blApproved = & $I "SELECT count(*) FROM issue WHERE review_status='approved';"
+    $blUnreviewed = & $I "SELECT count(*) FROM issue WHERE review_status='synced';"
+    $blFindings = & $I "SELECT count(*) FROM finding WHERE status='proposed';"
+    $blFindingsUnver = & $I "SELECT count(*) FROM finding WHERE verified_at IS NULL AND status NOT IN ('completed','dismissed');"
+    $blRecs = & $I "SELECT count(*) FROM recommendation WHERE status='proposed';"
+    $blHub = & $I "SELECT count(*) FROM hubfinding WHERE status='open';"
+
+    [pscustomobject]@{
+        ReviewMin = $reviewMin; ApproveMin = $approveMin; BuildMin = $buildMin; CycleMin = $cycleMin
+        Reviewed = $reviewed; Approved = $approved; Closed = $closed; HistoryDays = $span
+        BacklogIssues = $blIssues; BacklogApproved = $blApproved; BacklogUnreviewed = $blUnreviewed
+        BacklogFindings = $blFindings; BacklogFindingsUnverified = $blFindingsUnver
+        BacklogRecs = $blRecs; BacklogHubFindings = $blHub
+    }
+}

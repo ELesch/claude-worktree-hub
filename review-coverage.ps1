@@ -255,6 +255,56 @@ CREATE INDEX IF NOT EXISTS ix_consult_expert ON consult(expert);
         Query "SELECT subject, lens, priority FROM topic WHERE last_run_at IS NULL ORDER BY priority LIMIT 5;"
     }
 
+    # ---- impact: the hub's VALUE synthesized from the ledger (what it shipped / caught / avoided) ----
+    'impact' {
+        $m = Get-ImpactMetrics $db
+        $repo = if ($HubConfig) { $HubConfig.repo } else { '' }
+        $gen = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+        $rows = @(
+            'SHIPPED|'
+            "  Issues closed|$($m.IssuesClosed)   ($($m.IssuesShipped) shipped through the hub pipeline)"
+            "  PRs merged|$($m.PrsMerged)"
+            "  Worktree sessions completed|$($m.WorktreesDone)   across $($m.BatchesRun) batch(es), $($m.BatchesDone) done"
+            'QUALITY CAUGHT|'
+            "  Findings recorded -> fixed|$($m.FindingsTotal) -> $($m.FindingsFixed)   ($($m.FindingsVerified) verified)"
+            "  Noise caught before filing|$($m.FindingsMoot)   (verified already-fixed / out-of-scope; never became issues)"
+            "  Defects surfaced|$($m.FindingsBugs) finding-bug(s) + $($m.RecsTotal) solver follow-up(s), $($m.RecsFiled) filed"
+            "  Hub self-improvements|$($m.HubSelfFixes) resolved, $($m.HubOpen) open   (its own prompts / scripts / config)"
+            'WORK AVOIDED|'
+            "  Necessity gates run|$($m.NecessityGates)   (each build decision reviewed before any code)"
+            "  Halted as unnecessary|$($m.NecessityHalts)"
+            "  Expert overrides|$($m.ConsultsOverridden) of $($m.ConsultsTotal) consult(s)   (the signal for tuning advisors)"
+            'PARALLELISM|'
+            "  Peak wave width|$($m.PeakWave)-wide   ($($m.ParallelSessions) session(s) fired in batches, not one-at-a-time)"
+            'COVERAGE|'
+            "  Surfaces reviewed|$($m.TopicsReviewed) of $($m.TopicsTotal)  ($($m.CoveragePct)%)"
+        )
+        & (Join-Path $PSScriptRoot 'format-report.ps1') -Title "Hub impact - $repo - $gen" -Header1 'What the hub did' -Header2 'Result' -Rows $rows
+    }
+
+    # ---- velocity: cycle-time + throughput + backlog, from the issue timestamps ----
+    'velocity' {
+        $v = Get-VelocityMetrics $db
+        $repo = if ($HubConfig) { $HubConfig.repo } else { '' }
+        $fmt = { param($x) if ($null -eq $x) { '-' } elseif ([double]$x -lt 90) { '{0:N0}m' -f [double]$x } else { '{0:N1}h' -f ([double]$x / 60) } }
+        $days = if ($v.HistoryDays) { '{0:N1}' -f [double]$v.HistoryDays } else { '0' }
+        $rows = @(
+            'CYCLE TIME (avg per issue)|'
+            "  Filed -> reviewed|$(& $fmt $v.ReviewMin)   (automated review fan-out)"
+            "  Reviewed -> approved|$(& $fmt $v.ApproveMin)   (your approval gate)"
+            "  Approved -> merged|$(& $fmt $v.BuildMin)   (autonomous build + PR + merge)"
+            "  Full cycle filed -> merged|$(& $fmt $v.CycleMin)   over $($v.Closed) closed issue(s)"
+            'THROUGHPUT|'
+            "  Issues closed|$($v.Closed)   in $days day(s) of hub history"
+            "  Reviewed / approved|$($v.Reviewed) / $($v.Approved)"
+            'BACKLOG (open now)|'
+            "  Issues|$($v.BacklogIssues)   ($($v.BacklogApproved) approved, $($v.BacklogUnreviewed) unreviewed)"
+            "  Findings|$($v.BacklogFindings) proposed   ($($v.BacklogFindingsUnverified) not yet verified)"
+            "  Recommendations / hub findings|$($v.BacklogRecs) / $($v.BacklogHubFindings)"
+        )
+        & (Join-Path $PSScriptRoot 'format-report.ps1') -Title "Hub velocity & flow - $repo" -Header1 'Flow metric' -Header2 'Value' -Rows $rows
+    }
+
     'status' {
         Write-Host "=== Recent worktree activity ===" -ForegroundColor Cyan
         Query "SELECT at, worktree, wtype, event, substr(detail,1,50) AS detail FROM activity ORDER BY at DESC LIMIT $N;"
