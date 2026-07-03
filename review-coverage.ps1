@@ -656,6 +656,34 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
         }
     }
 
+    # ---- tasks: a file-disjoint piece of a phase (one worktree each) ----
+    'task' {
+        switch ($Sub) {
+            'add' {
+                if (-not $Phase -or -not $Name) { throw "task add requires -Phase <phase id> and -Name" }
+                $projId = (Scalar "SELECT project_id FROM phase WHERE id=$Phase;")
+                if (-not $projId) { throw "no phase with id $Phase" }
+                $briefText = if ($File) { if (-not (Test-Path $File)) { throw "brief file not found: $File" }; Get-Content -Raw -Path $File } else { $Brief }
+                $tk = if ($Track) { q $Track } else { 'simple' }
+                $taskId = ("INSERT INTO task(project_id,phase_id,name,brief,track) VALUES($projId,$Phase,'$(q $Name)','$(q $briefText)','$tk'); SELECT last_insert_rowid();" | & sqlite3 -cmd ".timeout 8000" $db)
+                if ($LASTEXITCODE -ne 0) { throw "task insert failed (exit $LASTEXITCODE)" }
+                Write-Host "task '$Name' added to phase $Phase (id $taskId)." -ForegroundColor Green
+            }
+            'set' {
+                if (-not $Id) { throw "task set requires -Id <task id>" }
+                $sets = @("updated_at=datetime('now')")
+                if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
+                if ($Worktree) { $sets += "worktree='$(q $Worktree)'" }
+                if ($Branch) { $sets += "branch='$(q $Branch)'" }
+                if ($Pr -gt 0) { $sets += "pr=$Pr" }
+                if ($Note) { $sets += "notes='$(q $Note)'" }
+                Exec "UPDATE task SET $($sets -join ', ') WHERE id=$Id;"
+                Write-Host "task #$Id updated." -ForegroundColor Green
+            }
+            default { Write-Host "task sub-commands: add -Phase <phaseId> -Name '..' [-Brief '..' | -File brief.md] [-Track simple|complex] | set -Id N [-Status .. -Worktree .. -Branch .. -Pr M -Note ..] | target -Task N -Targets 'a;b' [-Reads 'c']" }
+        }
+    }
+
     'recommendations' { Query "SELECT id, COALESCE(source_issue,'') AS src, severity AS sev, status, COALESCE(github_issue,'') AS gh, substr(title,1,55) AS title, worktree FROM recommendation WHERE status='$(q $Status)' ORDER BY id LIMIT $N;" }
 
     'file-rec' {

@@ -995,3 +995,35 @@ Describe 'phase advance (phase gate)' {
         (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'done'
     }
 }
+
+Describe 'task add / set' {
+    It 'adds a simple task (planned) to a phase' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 'scaffold vite' -Brief 'set up the toolchain' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT project_id,phase_id,name,track,status FROM task WHERE id=1;") | Should -Be '1|1|scaffold vite|simple|planned'
+    }
+    It 'imports a brief from a file and records the track' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        $f = Join-Path $TestDrive 'brief.md'
+        Set-Content -Path $f -Value "Build the renderer.`nUse canvas."
+        & $script:rc task add -DbPath $db -Phase 1 -Name 'renderer' -File $f -Track complex | Out-Null
+        (& sqlite3 $db "SELECT track FROM task WHERE id=1;") | Should -Be 'complex'
+        ((& sqlite3 $db "SELECT brief FROM task WHERE id=1;") -join "`n") | Should -Match 'canvas'
+    }
+    It 'set records the spawned worktree, branch, pr, and status' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 't' | Out-Null
+        & $script:rc task set -DbPath $db -Id 1 -Status pr-open -Worktree 'task-1-t' -Branch 'feat/task-1-t' -Pr 42 | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT status,worktree,branch,pr FROM task WHERE id=1;") | Should -Be 'pr-open|task-1-t|feat/task-1-t|42'
+    }
+    It 'throws when the phase is unknown' {
+        $db = New-TempDb
+        { & $script:rc task add -DbPath $db -Phase 99 -Name 't' } | Should -Throw
+    }
+}
