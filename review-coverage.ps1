@@ -50,6 +50,10 @@ param(
     [string]$Target,    # hub-resolve: where the fix landed (prompt|config|script|memory). NB: distinct from -Targets (issue owned-paths).
     [string]$DbPath,    # override the ledger path (tests / pre-bootstrap); default <hub>\.review\coverage.db
     [string]$Expert, [string]$Question, [string]$Advice, [string]$Decision, [string]$Followed, [string]$Rationale,   # consult fields (-Followed: yes|partial|overridden)
+    [string]$Slug, [string]$Name, [string]$Intent, [string]$RepoKind, [string]$Goal, [string]$Synopsis,   # project/phase fields
+    [string]$Brief, [string]$File,                          # task brief (inline / imported); set-spec/set-plan file
+    [int]$Position, [int]$Phase, [int]$Task, [int]$Project, # phase position; phase id; task id; worktree->project link
+    [switch]$Force,                                         # override a gate (project approve / phase advance)
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -155,6 +159,27 @@ CREATE TABLE IF NOT EXISTS batch(
   label TEXT, status TEXT DEFAULT 'in-process',    -- in-process -> merged -> retired | aborted
   notes TEXT,                                      -- plan + results: anchors, migrations carried, what dropped/deferred
   created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS project(
+  id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, intent TEXT,
+  status TEXT DEFAULT 'planning',        -- planning -> plan-gate -> approved -> in-progress -> done | aborted
+  repo_kind TEXT DEFAULT 'existing',     -- existing | new
+  spec TEXT, plan TEXT, synopsis TEXT, planner_worktree TEXT,
+  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')), notes TEXT);
+CREATE TABLE IF NOT EXISTS phase(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, position INTEGER NOT NULL,
+  name TEXT NOT NULL, goal TEXT,
+  status TEXT DEFAULT 'pending',         -- pending -> gated -> active -> merged -> done | skipped
+  gate_note TEXT,
+  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(project_id, position));
+CREATE TABLE IF NOT EXISTS task(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, phase_id INTEGER NOT NULL,
+  name TEXT NOT NULL, brief TEXT, track TEXT DEFAULT 'simple',
+  status TEXT DEFAULT 'planned',         -- planned -> approved -> in-progress -> pr-open -> merged | dropped
+  worktree TEXT, branch TEXT, pr INTEGER,
+  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')), notes TEXT);
+CREATE TABLE IF NOT EXISTS task_target(
+  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, path TEXT NOT NULL, ownership TEXT DEFAULT 'owns');
 CREATE INDEX IF NOT EXISTS ix_activity_at ON activity(at);
 CREATE INDEX IF NOT EXISTS ix_finding_status ON finding(status);
 CREATE INDEX IF NOT EXISTS ix_worktree_status ON worktree(status);
@@ -167,6 +192,10 @@ CREATE INDEX IF NOT EXISTS ix_worktree_issue_wt ON worktree_issue(worktree);
 CREATE INDEX IF NOT EXISTS ix_worktree_issue_issue ON worktree_issue(issue_number);
 CREATE INDEX IF NOT EXISTS ix_hubfinding_status ON hubfinding(status);
 CREATE INDEX IF NOT EXISTS ix_consult_expert ON consult(expert);
+CREATE INDEX IF NOT EXISTS ix_phase_project ON phase(project_id);
+CREATE INDEX IF NOT EXISTS ix_task_phase ON task(phase_id);
+CREATE INDEX IF NOT EXISTS ix_task_project ON task(project_id);
+CREATE INDEX IF NOT EXISTS ix_task_target_task ON task_target(task_id);
 '@
         # migrate pre-existing DBs: CREATE TABLE IF NOT EXISTS won't add columns to an existing table.
         $verifyCols = [ordered]@{ verdict = 'TEXT'; confidence = 'TEXT'; orig_severity = 'TEXT'; scope = 'TEXT'; fixed_by = 'TEXT'; verify_notes = 'TEXT'; verified_at = 'TEXT'; completed_at = 'TEXT' }
@@ -178,6 +207,8 @@ CREATE INDEX IF NOT EXISTS ix_consult_expert ON consult(expert);
         $wtHave = @((& sqlite3 $db "SELECT name FROM pragma_table_info('worktree');") -split "`r?`n" | ForEach-Object { $_.Trim() })
         if ($wtHave -notcontains 'batch') { Exec "ALTER TABLE worktree ADD COLUMN batch INTEGER;" }
         Exec "CREATE INDEX IF NOT EXISTS ix_worktree_batch ON worktree(batch);"
+        if ($wtHave -notcontains 'project') { Exec "ALTER TABLE worktree ADD COLUMN project INTEGER;" }
+        Exec "CREATE INDEX IF NOT EXISTS ix_worktree_project ON worktree(project);"
         Write-Host "initialized $db" -ForegroundColor Green
     }
 
@@ -409,7 +440,10 @@ CREATE INDEX IF NOT EXISTS ix_consult_expert ON consult(expert);
         $bCol = if ($Batch -gt 0) { ',batch' } else { '' }
         $bVal = if ($Batch -gt 0) { ",$Batch" } else { '' }
         $bSet = if ($Batch -gt 0) { ', batch=excluded.batch' } else { '' }
-        Exec "INSERT INTO worktree(name,wtype,issue,branch,status,note,updated_at$bCol) VALUES('$wt','$wt2',$(NullableInt $primary),'$(q $Branch)','registered','$(q $Note)',datetime('now')$bVal) ON CONFLICT(name) DO UPDATE SET wtype=excluded.wtype, issue=excluded.issue, branch=excluded.branch, updated_at=datetime('now')$bSet;"
+        $pCol = if ($Project -gt 0) { ',project' } else { '' }
+        $pVal = if ($Project -gt 0) { ",$Project" } else { '' }
+        $pSet = if ($Project -gt 0) { ', project=excluded.project' } else { '' }
+        Exec "INSERT INTO worktree(name,wtype,issue,branch,status,note,updated_at$bCol$pCol) VALUES('$wt','$wt2',$(NullableInt $primary),'$(q $Branch)','registered','$(q $Note)',datetime('now')$bVal$pVal) ON CONFLICT(name) DO UPDATE SET wtype=excluded.wtype, issue=excluded.issue, branch=excluded.branch, updated_at=datetime('now')$bSet$pSet;"
         foreach ($m in $members) { Exec "INSERT OR IGNORE INTO worktree_issue(worktree,issue_number) VALUES('$wt',$m);" }
         Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('$wt','$wt2','registered','$(q $Branch)');"
         $label = if ($members.Count -gt 1) { "issues $($members -join ',')" } else { "issue $primary" }
@@ -506,6 +540,179 @@ FROM batch b ORDER BY b.id DESC LIMIT $N;
 "@
             }
             default { Write-Host "batch sub-commands: set -Id N [-Title label -Status in-process|merged|retired|aborted -Note '...'] | show -Id N | list" }
+        }
+    }
+
+    # ---- project tier: a persisted multi-phase initiative (project -> phase -> task -> worktree) ----
+    'project' {
+        switch ($Sub) {
+            'new' {
+                if (-not $Slug -or -not $Name) { throw "project new requires -Slug and -Name" }
+                if (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';") { throw "project '$Slug' already exists" }
+                $rk = if ($RepoKind) { q $RepoKind } else { 'existing' }
+                Exec "INSERT INTO project(slug,name,intent,repo_kind) VALUES('$(q $Slug)','$(q $Name)','$(q $Intent)','$rk');"
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','new','$(q $Slug) (#$projId)');"
+                Write-Host "project '$Slug' created (id $projId)." -ForegroundColor Green
+            }
+            'list' {
+                Query @"
+SELECT p.slug, substr(p.name,1,28) AS name, p.status,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=p.id) AS phases,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=p.id AND ph.status='done') AS ph_done,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id) AS tasks,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id AND t.status='merged') AS t_done
+FROM project p ORDER BY p.id DESC LIMIT $N;
+"@
+            }
+            'set' {
+                if (-not $Slug) { throw "project set requires -Slug" }
+                if (-not (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")) { throw "no project with slug '$Slug'" }
+                $sets = @("updated_at=datetime('now')")
+                if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
+                if ($Synopsis) { $sets += "synopsis='$(q $Synopsis)'" }
+                if ($Worktree) { $sets += "planner_worktree='$(q $Worktree)'" }
+                if ($Note) { $sets += "notes='$(q $Note)'" }
+                Exec "UPDATE project SET $($sets -join ', ') WHERE slug='$(q $Slug)';"
+                $chg = if ($PSBoundParameters.ContainsKey('Status')) { " -> $(q $Status)" } else { '' }
+                Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','set','$(q $Slug)$chg');"
+                Write-Host "project '$Slug' updated." -ForegroundColor Green
+            }
+            'show' {
+                if (-not $Slug) { throw "project show requires -Slug" }
+                Query "SELECT slug, name, status, repo_kind, COALESCE(synopsis,'') AS synopsis, COALESCE(planner_worktree,'') AS planner FROM project WHERE slug='$(q $Slug)';"
+                Write-Host "`n-- phases --" -ForegroundColor DarkGray
+                Query "SELECT position AS pos, name, status, COALESCE(goal,'') AS goal FROM phase WHERE project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY position;"
+                Write-Host "`n-- tasks --" -ForegroundColor DarkGray
+                Query @"
+SELECT ph.position AS ph, t.id, substr(t.name,1,30) AS name, t.track, t.status, COALESCE(t.worktree,'') AS worktree, COALESCE(t.pr,'') AS pr
+FROM task t JOIN phase ph ON ph.id=t.phase_id
+WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.position, t.id;
+"@
+                Write-Host "`n-- spec (first 400 chars) --" -ForegroundColor DarkGray
+                Query "SELECT COALESCE(substr(spec,1,400),'(none)') AS spec FROM project WHERE slug='$(q $Slug)';"
+            }
+            'plan' {
+                if (-not $Slug) { throw "project plan requires -Slug" }
+                Write-Host "=== SPEC ===" -ForegroundColor Cyan
+                Query "SELECT COALESCE(spec,'(no spec)') AS spec FROM project WHERE slug='$(q $Slug)';"
+                Write-Host "`n=== PLAN ===" -ForegroundColor Cyan
+                Query "SELECT COALESCE(plan,'(no plan)') AS plan FROM project WHERE slug='$(q $Slug)';"
+            }
+            'set-spec' {
+                if (-not $Slug -or -not $File) { throw "project set-spec requires -Slug and -File <path>" }
+                if (-not (Test-Path $File)) { throw "spec file not found: $File" }
+                if (-not (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")) { throw "no project with slug '$Slug'" }
+                $content = Get-Content -Raw -Path $File
+                Exec "UPDATE project SET spec='$(q $content)', updated_at=datetime('now') WHERE slug='$(q $Slug)';"
+                Write-Host "project '$Slug' spec set ($("$content".Length) chars)." -ForegroundColor Green
+            }
+            'set-plan' {
+                if (-not $Slug -or -not $File) { throw "project set-plan requires -Slug and -File <path>" }
+                if (-not (Test-Path $File)) { throw "plan file not found: $File" }
+                if (-not (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")) { throw "no project with slug '$Slug'" }
+                $content = Get-Content -Raw -Path $File
+                Exec "UPDATE project SET plan='$(q $content)', updated_at=datetime('now') WHERE slug='$(q $Slug)';"
+                Write-Host "project '$Slug' plan set ($("$content".Length) chars)." -ForegroundColor Green
+            }
+            'approve' {
+                if (-not $Slug) { throw "project approve requires -Slug" }
+                $cur = (Scalar "SELECT status FROM project WHERE slug='$(q $Slug)';")
+                if (-not $cur) { throw "no project with slug '$Slug'" }
+                if ($cur -ne 'plan-gate' -and -not $Force) { throw "project '$Slug' is '$cur', not 'plan-gate'; the planner must stage the plan and set -Status plan-gate first (or pass -Force)" }
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                Exec "UPDATE project SET status='approved', updated_at=datetime('now') WHERE id=$projId;"
+                Exec "UPDATE phase SET status='gated', updated_at=datetime('now') WHERE project_id=$projId AND position=(SELECT MIN(position) FROM phase WHERE project_id=$projId);"
+                Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','approve','$(q $Slug)');"
+                Write-Host "project '$Slug' approved; phase 1 gated (clear to fire)." -ForegroundColor Green
+            }
+            default { Write-Host "project sub-commands: new -Slug s -Name n [-Intent i -RepoKind existing|new] | set -Slug s [...] | set-spec/set-plan -Slug s -File f | approve -Slug s | show -Slug s | list | plan -Slug s" }
+        }
+    }
+
+    # ---- phases: ordered stages of a project (the fire unit) ----
+    'phase' {
+        switch ($Sub) {
+            'add' {
+                if (-not $Slug -or $Position -lt 1 -or -not $Name) { throw "phase add requires -Slug (project), -Position (>=1), -Name" }
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                if (-not $projId) { throw "no project with slug '$Slug'" }
+                Exec "INSERT INTO phase(project_id,position,name,goal) VALUES($projId,$Position,'$(q $Name)','$(q $Goal)');"
+                Write-Host "phase $Position '$Name' added to '$Slug'." -ForegroundColor Green
+            }
+            'set' {
+                if (-not $Id) { throw "phase set requires -Id <phase id>" }
+                if (-not (Scalar "SELECT id FROM phase WHERE id=$Id;")) { throw "no phase with id $Id" }
+                $sets = @("updated_at=datetime('now')")
+                if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
+                if ($Name) { $sets += "name='$(q $Name)'" }
+                if ($Goal) { $sets += "goal='$(q $Goal)'" }
+                if ($Note) { $sets += "gate_note='$(q $Note)'" }
+                Exec "UPDATE phase SET $($sets -join ', ') WHERE id=$Id;"
+                Write-Host "phase #$Id updated." -ForegroundColor Green
+            }
+            'advance' {
+                if (-not $Slug) { throw "phase advance requires -Slug (project)" }
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                if (-not $projId) { throw "no project with slug '$Slug'" }
+                $curLine = (Scalar "SELECT id||'|'||position||'|'||status FROM phase WHERE project_id=$projId AND status NOT IN ('done','skipped') ORDER BY position LIMIT 1;")
+                if (-not $curLine) { throw "project '$Slug' has no advanceable phase (all done/skipped)" }
+                $curId, $curPos, $curStatus = $curLine -split '\|'
+                if ($curStatus -ne 'merged' -and -not $Force) { throw "phase $curPos is '$curStatus', not 'merged'; merge its tasks first, or pass -Force" }
+                Exec "UPDATE phase SET status='done', updated_at=datetime('now') WHERE id=$curId;"
+                $nextId = (Scalar "SELECT id FROM phase WHERE project_id=$projId AND position>$curPos AND status NOT IN ('done','skipped') ORDER BY position LIMIT 1;")
+                if ($nextId) {
+                    Exec "UPDATE phase SET status='gated', updated_at=datetime('now') WHERE id=$nextId;"
+                    Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','advance','$(q $Slug): phase $curPos done -> next gated');"
+                    Write-Host "phase $curPos done; next phase gated." -ForegroundColor Green
+                } else {
+                    Exec "UPDATE project SET status='done', updated_at=datetime('now') WHERE id=$projId;"
+                    Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','done','$(q $Slug): all phases complete');"
+                    Write-Host "phase $curPos done; project '$Slug' complete." -ForegroundColor Green
+                }
+            }
+            default { Write-Host "phase sub-commands: add -Slug p -Position N -Name '..' [-Goal '..'] | set -Id N [-Status .. -Name .. -Goal .. -Note ..] | advance -Slug p" }
+        }
+    }
+
+    # ---- tasks: a file-disjoint piece of a phase (one worktree each) ----
+    'task' {
+        switch ($Sub) {
+            'add' {
+                if (-not $Phase -or -not $Name) { throw "task add requires -Phase <phase id> and -Name" }
+                $projId = (Scalar "SELECT project_id FROM phase WHERE id=$Phase;")
+                if (-not $projId) { throw "no phase with id $Phase" }
+                $briefText = if ($File) { if (-not (Test-Path $File)) { throw "brief file not found: $File" }; Get-Content -Raw -Path $File } else { $Brief }
+                $tk = if ($Track) { q $Track } else { 'simple' }
+                $taskId = ("INSERT INTO task(project_id,phase_id,name,brief,track) VALUES($projId,$Phase,'$(q $Name)','$(q $briefText)','$tk'); SELECT last_insert_rowid();" | & sqlite3 -cmd ".timeout 8000" $db)
+                if ($LASTEXITCODE -ne 0) { throw "task insert failed (exit $LASTEXITCODE)" }
+                Write-Host "task '$Name' added to phase $Phase (id $taskId)." -ForegroundColor Green
+            }
+            'set' {
+                if (-not $Id) { throw "task set requires -Id <task id>" }
+                if (-not (Scalar "SELECT id FROM task WHERE id=$Id;")) { throw "no task with id $Id" }
+                $sets = @("updated_at=datetime('now')")
+                if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
+                if ($Worktree) { $sets += "worktree='$(q $Worktree)'" }
+                if ($Branch) { $sets += "branch='$(q $Branch)'" }
+                if ($Pr -gt 0) { $sets += "pr=$Pr" }
+                if ($Note) { $sets += "notes='$(q $Note)'" }
+                Exec "UPDATE task SET $($sets -join ', ') WHERE id=$Id;"
+                Write-Host "task #$Id updated." -ForegroundColor Green
+            }
+            'target' {
+                if (-not $Task) { throw "task target requires -Task <task id>" }
+                Exec "DELETE FROM task_target WHERE task_id=$Task;"
+                foreach ($p in @($Targets -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+                    Exec "INSERT INTO task_target(task_id,path,ownership) VALUES($Task,'$(q $p)','owns');"
+                }
+                foreach ($p in @($Reads -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+                    Exec "INSERT INTO task_target(task_id,path,ownership) VALUES($Task,'$(q $p)','reads');"
+                }
+                $owns = (Scalar "SELECT count(*) FROM task_target WHERE task_id=$Task AND ownership='owns';")
+                Write-Host "task #$Task targets set ($owns owned)." -ForegroundColor Green
+            }
+            default { Write-Host "task sub-commands: add -Phase <phaseId> -Name '..' [-Brief '..' | -File brief.md] [-Track simple|complex] | set -Id N [-Status .. -Worktree .. -Branch .. -Pr M -Note ..] | target -Task N -Targets 'a;b' [-Reads 'c']" }
         }
     }
 
@@ -802,5 +1009,9 @@ LIMIT $lim;
         Write-Host "  issue    : issue sync | issue unreviewed | issue list [-Status s] | issue show -Id N"
         Write-Host "             issue record-review -Id N -Targets 'a;b' [-Reads 'c' -Severity .. -Effort .. -Track simple|complex -Verdict .. -Note .. -Related '1,2' -DependsOn '3']"
         Write-Host "             issue approve -Id N | issue dismiss -Id N | issue next [-N k] | issue clusters [-MaxIssues 4 -MaxFiles 8]    (review fan-out is orchestrator-driven; gate enforced in new-worktree.ps1)"
+        Write-Host "  project  : project new -Slug s -Name n [-Intent i -RepoKind existing|new] | set -Slug s [-Status .. -Synopsis .. -Worktree planner -Note ..]"
+        Write-Host "             project set-spec -Slug s -File spec.md | set-plan -Slug s -File plan.md | approve -Slug s | show -Slug s | list | plan -Slug s"
+        Write-Host "  phase    : phase add -Slug s -Position N -Name n [-Goal g] | set -Id N [-Status .. -Name .. -Goal .. -Note ..] | advance -Slug s"
+        Write-Host "  task     : task add -Phase <phaseId> -Name n [-Brief '..' | -File brief.md -Track simple|complex] | set -Id N [-Status .. -Worktree .. -Branch .. -Pr M] | target -Task N -Targets 'a;b' [-Reads 'c']"
     }
 }

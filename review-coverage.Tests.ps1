@@ -804,3 +804,335 @@ Describe 'ledger-to-html batch column' {
         $txt | Should -Match "\{k:'batch'"
     }
 }
+
+Describe 'project tier schema' {
+    It 'init creates the project, phase, task, and task_target tables' {
+        $db = New-TempDb
+        (& sqlite3 $db "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('project','phase','task','task_target');") | Should -Be '4'
+    }
+    It 'project has the expected columns' {
+        $db = New-TempDb
+        $cols = (& sqlite3 $db "SELECT name FROM pragma_table_info('project') ORDER BY name;") -join ','
+        $cols | Should -Be 'created_at,id,intent,name,notes,plan,planner_worktree,repo_kind,slug,spec,status,synopsis,updated_at'
+    }
+    It 'status defaults are planning / pending / planned' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('p1','P1');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'Ph1');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name) VALUES(1,1,'T1');" | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT (SELECT status FROM project WHERE id=1),(SELECT status FROM phase WHERE id=1),(SELECT status FROM task WHERE id=1);") | Should -Be 'planning|pending|planned'
+    }
+    It 'phase position is unique per project' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('p1','P1');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'A');" | Out-Null
+        { & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'B');" 2>&1; if ($LASTEXITCODE -ne 0) { throw 'unique' } } | Should -Throw
+    }
+    It 'adds the worktree.project column and its index, idempotently' {
+        $db = New-TempDb
+        (& sqlite3 $db "SELECT count(*) FROM pragma_table_info('worktree') WHERE name='project';") | Should -Be '1'
+        (& sqlite3 $db "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='ix_worktree_project';") | Should -Be '1'
+        { & $script:rc init -DbPath $db | Out-Null } | Should -Not -Throw
+    }
+    It 'migrates a pre-existing worktree table that lacks the project column' {
+        $p = Join-Path $TestDrive ("oldp-" + [guid]::NewGuid().ToString('N') + ".db")
+        & sqlite3 $p "CREATE TABLE worktree(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, wtype TEXT, issue INTEGER, branch TEXT, pr INTEGER, status TEXT DEFAULT 'registered', note TEXT);" | Out-Null
+        & sqlite3 $p "INSERT INTO worktree(name,status) VALUES('old-wt','working');" | Out-Null
+        & $script:rc init -DbPath $p | Out-Null
+        (& sqlite3 $p "SELECT count(*) FROM pragma_table_info('worktree') WHERE name='project';") | Should -Be '1'
+        (& sqlite3 -separator '|' $p "SELECT name,status,COALESCE(project,'null') FROM worktree WHERE name='old-wt';") | Should -Be 'old-wt|working|null'
+    }
+}
+
+Describe 'project new / list' {
+    It 'creates a project with defaults (planning / existing)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon-snake' -Name 'Neon Snake game' -Intent 'ship a playable game' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT slug,name,status,repo_kind FROM project WHERE slug='neon-snake';") | Should -Be 'neon-snake|Neon Snake game|planning|existing'
+        (& sqlite3 $db "SELECT intent FROM project WHERE slug='neon-snake';") | Should -Be 'ship a playable game'
+    }
+    It 'records repo_kind=new when requested' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p2' -Name 'P2' -RepoKind new | Out-Null
+        (& sqlite3 $db "SELECT repo_kind FROM project WHERE slug='p2';") | Should -Be 'new'
+    }
+    It 'throws without -Name' {
+        $db = New-TempDb
+        { & $script:rc project new -DbPath $db -Slug 'x' } | Should -Throw
+    }
+    It 'throws on a duplicate slug' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        { & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1 again' } | Should -Throw
+    }
+    It 'writes a project activity row' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        (& sqlite3 $db "SELECT event FROM activity WHERE wtype='project' AND event='new';") | Should -Be 'new'
+    }
+    It 'list shows the project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        $out = (& $script:rc project list -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'p1'
+    }
+}
+
+Describe 'project set / show' {
+    It 'set does NOT change status unless -Status is bound (guards the proposed default)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Synopsis 'a game' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT status,synopsis FROM project WHERE slug='p1';") | Should -Be 'planning|a game'
+    }
+    It 'set throws when the project does not exist' {
+        $db = New-TempDb
+        { & $script:rc project set -DbPath $db -Slug 'ghost' -Synopsis 'x' } | Should -Throw
+    }
+    It 'set -Status transitions the project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Status plan-gate | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'plan-gate'
+    }
+    It 'set -Worktree records the planner worktree' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Worktree 'planner-p1' | Out-Null
+        (& sqlite3 $db "SELECT planner_worktree FROM project WHERE slug='p1';") | Should -Be 'planner-p1'
+    }
+    It 'show renders the project with its phases and tasks' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'Scaffold');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name) VALUES(1,1,'init repo');" | Out-Null
+        $out = (& $script:rc project show -DbPath $db -Slug 'p1' 6>&1) -join "`n"
+        $out | Should -Match 'Scaffold'
+        $out | Should -Match 'init repo'
+    }
+    It 'plan renders the spec and plan text' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & sqlite3 $db "UPDATE project SET spec='the-spec-body', plan='the-plan-body' WHERE slug='p1';" | Out-Null
+        $out = (& $script:rc project plan -DbPath $db -Slug 'p1' 6>&1) -join "`n"
+        $out | Should -Match 'the-spec-body'
+        $out | Should -Match 'the-plan-body'
+    }
+}
+
+Describe 'project set-spec / set-plan (file import)' {
+    It 'imports a multi-line markdown file (with an apostrophe) into the spec column' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        $f = Join-Path $TestDrive 'spec.md'
+        Set-Content -Path $f -Value "# Spec`n`nGoal: build it.`nIt's got an apostrophe."
+        & $script:rc project set-spec -DbPath $db -Slug 'p1' -File $f | Out-Null
+        $spec = (& sqlite3 $db "SELECT spec FROM project WHERE slug='p1';") -join "`n"
+        $spec | Should -Match '# Spec'
+        $spec | Should -Match 'apostrophe'
+    }
+    It 'set-plan imports into the plan column' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        $f = Join-Path $TestDrive 'plan.md'
+        Set-Content -Path $f -Value 'phase 1: scaffold'
+        & $script:rc project set-plan -DbPath $db -Slug 'p1' -File $f | Out-Null
+        ((& sqlite3 $db "SELECT plan FROM project WHERE slug='p1';") -join "`n") | Should -Match 'scaffold'
+    }
+    It 'throws when the file does not exist' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        { & $script:rc project set-spec -DbPath $db -Slug 'p1' -File (Join-Path $TestDrive 'nope.md') } | Should -Throw
+    }
+}
+
+Describe 'phase add / set' {
+    It 'adds a phase (pending by default) to a project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'Scaffold' -Goal 'repo + CI' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT position,name,status,goal FROM phase WHERE project_id=1 AND position=1;") | Should -Be '1|Scaffold|pending|repo + CI'
+    }
+    It 'rejects a duplicate position' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        { & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'B' } | Should -Throw
+    }
+    It 'set updates a phase status' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        (& sqlite3 $db "SELECT status FROM phase WHERE id=1;") | Should -Be 'merged'
+    }
+    It 'throws when the project is unknown' {
+        $db = New-TempDb
+        { & $script:rc phase add -DbPath $db -Slug 'ghost' -Position 1 -Name 'A' } | Should -Throw
+    }
+}
+
+Describe 'phase advance (phase gate)' {
+    It 'advances a merged phase to done and gates the next' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT (SELECT status FROM phase WHERE position=1 AND project_id=1),(SELECT status FROM phase WHERE position=2 AND project_id=1);") | Should -Be 'done|gated'
+    }
+    It 'refuses to advance a phase that is not merged (without -Force)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        { & $script:rc phase advance -DbPath $db -Slug 'p1' } | Should -Throw
+    }
+    It 'advances a non-merged phase with -Force' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' -Force | Out-Null
+        (& sqlite3 $db "SELECT status FROM phase WHERE position=2 AND project_id=1;") | Should -Be 'gated'
+    }
+    It 'marks the project done when the last phase advances' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'done'
+    }
+}
+
+Describe 'task add / set' {
+    It 'adds a simple task (planned) to a phase' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 'scaffold vite' -Brief 'set up the toolchain' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT project_id,phase_id,name,track,status FROM task WHERE id=1;") | Should -Be '1|1|scaffold vite|simple|planned'
+    }
+    It 'imports a brief from a file and records the track' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        $f = Join-Path $TestDrive 'brief.md'
+        Set-Content -Path $f -Value "Build the renderer.`nUse canvas."
+        & $script:rc task add -DbPath $db -Phase 1 -Name 'renderer' -File $f -Track complex | Out-Null
+        (& sqlite3 $db "SELECT track FROM task WHERE id=1;") | Should -Be 'complex'
+        ((& sqlite3 $db "SELECT brief FROM task WHERE id=1;") -join "`n") | Should -Match 'canvas'
+    }
+    It 'set records the spawned worktree, branch, pr, and status' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 't' | Out-Null
+        & $script:rc task set -DbPath $db -Id 1 -Status pr-open -Worktree 'task-1-t' -Branch 'feat/task-1-t' -Pr 42 | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT status,worktree,branch,pr FROM task WHERE id=1;") | Should -Be 'pr-open|task-1-t|feat/task-1-t|42'
+    }
+    It 'throws when the phase is unknown' {
+        $db = New-TempDb
+        { & $script:rc task add -DbPath $db -Phase 99 -Name 't' } | Should -Throw
+    }
+}
+
+Describe 'task target' {
+    It 'records owned and read paths (separator-split, like issue record-review)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 't' | Out-Null
+        & $script:rc task target -DbPath $db -Task 1 -Targets 'src/a.ts; src/b.ts' -Reads 'src/main.ts' | Out-Null
+        (& sqlite3 $db "SELECT count(*) FROM task_target WHERE task_id=1 AND ownership='owns';") | Should -Be '2'
+        (& sqlite3 $db "SELECT path FROM task_target WHERE task_id=1 AND ownership='reads';") | Should -Be 'src/main.ts'
+    }
+    It 're-running replaces the prior targets (idempotent)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 't' | Out-Null
+        & $script:rc task target -DbPath $db -Task 1 -Targets 'src/a.ts' | Out-Null
+        & $script:rc task target -DbPath $db -Task 1 -Targets 'src/c.ts' | Out-Null
+        (& sqlite3 $db "SELECT group_concat(path) FROM task_target WHERE task_id=1;") | Should -Be 'src/c.ts'
+    }
+    It 'throws without -Task' {
+        $db = New-TempDb
+        { & $script:rc task target -DbPath $db -Targets 'src/a.ts' } | Should -Throw
+    }
+}
+
+Describe 'project tier review hardening (final-review nits)' {
+    It 'phase set throws on an unknown id' {
+        $db = New-TempDb
+        { & $script:rc phase set -DbPath $db -Id 999 -Status merged } | Should -Throw
+    }
+    It 'task set throws on an unknown id' {
+        $db = New-TempDb
+        { & $script:rc task set -DbPath $db -Id 999 -Status merged } | Should -Throw
+    }
+    It 'advance does not complete the project while a later non-pending phase is still open' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        & $script:rc phase set -DbPath $db -Id 2 -Status gated | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Not -Be 'done'
+        (& sqlite3 $db "SELECT status FROM phase WHERE id=1;") | Should -Be 'done'
+    }
+}
+
+Describe 'project approve (plan gate)' {
+    It 'transitions plan-gate -> approved and gates the first phase only' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Status plan-gate | Out-Null
+        & $script:rc project approve -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT (SELECT status FROM project WHERE slug='p1'),(SELECT status FROM phase WHERE position=1 AND project_id=1),(SELECT status FROM phase WHERE position=2 AND project_id=1);") | Should -Be 'approved|gated|pending'
+    }
+    It 'refuses to approve a project not at plan-gate (without -Force)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        { & $script:rc project approve -DbPath $db -Slug 'p1' } | Should -Throw
+    }
+    It 'approves from any status with -Force' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc project approve -DbPath $db -Slug 'p1' -Force | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'approved'
+    }
+}
+
+Describe 'register -Project' {
+    It 'stamps worktree.project' {
+        $db = New-TempDb
+        & $script:rc register -DbPath $db -Worktree 'planner-p1' -WType planner -Branch 'plan/p1' -Project 3 | Out-Null
+        (& sqlite3 $db "SELECT project FROM worktree WHERE name='planner-p1';") | Should -Be '3'
+    }
+    It 'without -Project leaves project NULL' {
+        $db = New-TempDb
+        & $script:rc register -DbPath $db -Worktree 'w' -WType solver -Issue 9 -Branch 'b' | Out-Null
+        (& sqlite3 $db "SELECT COALESCE(project,'null') FROM worktree WHERE name='w';") | Should -Be 'null'
+    }
+    It 'composes with -Batch (both stamped)' {
+        $db = New-TempDb
+        & $script:rc register -DbPath $db -Worktree 'w' -WType solver -Issue 9 -Branch 'b' -Batch 5 -Project 3 | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT batch,project FROM worktree WHERE name='w';") | Should -Be '5|3'
+    }
+}
+
+Describe 'help lists the project lane' {
+    It 'the default help mentions project / phase / task' {
+        $db = New-TempDb
+        $out = (& $script:rc help -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'project new'
+        $out | Should -Match 'phase add'
+        $out | Should -Match 'task add'
+    }
+}
