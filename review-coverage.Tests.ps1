@@ -935,3 +935,29 @@ Describe 'project set-spec / set-plan (file import)' {
         { & $script:rc project set-spec -DbPath $db -Slug 'p1' -File (Join-Path $TestDrive 'nope.md') } | Should -Throw
     }
 }
+
+Describe 'phase add / set' {
+    It 'adds a phase (pending by default) to a project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'Scaffold' -Goal 'repo + CI' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT position,name,status,goal FROM phase WHERE project_id=1 AND position=1;") | Should -Be '1|Scaffold|pending|repo + CI'
+    }
+    It 'rejects a duplicate position' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        { & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'B' } | Should -Throw
+    }
+    It 'set updates a phase status' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        (& sqlite3 $db "SELECT status FROM phase WHERE id=1;") | Should -Be 'merged'
+    }
+    It 'throws when the project is unknown' {
+        $db = New-TempDb
+        { & $script:rc phase add -DbPath $db -Slug 'ghost' -Position 1 -Name 'A' } | Should -Throw
+    }
+}

@@ -612,6 +612,30 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
         }
     }
 
+    # ---- phases: ordered stages of a project (the fire unit) ----
+    'phase' {
+        switch ($Sub) {
+            'add' {
+                if (-not $Slug -or $Position -lt 1 -or -not $Name) { throw "phase add requires -Slug (project), -Position (>=1), -Name" }
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                if (-not $projId) { throw "no project with slug '$Slug'" }
+                Exec "INSERT INTO phase(project_id,position,name,goal) VALUES($projId,$Position,'$(q $Name)','$(q $Goal)');"
+                Write-Host "phase $Position '$Name' added to '$Slug'." -ForegroundColor Green
+            }
+            'set' {
+                if (-not $Id) { throw "phase set requires -Id <phase id>" }
+                $sets = @("updated_at=datetime('now')")
+                if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
+                if ($Name) { $sets += "name='$(q $Name)'" }
+                if ($Goal) { $sets += "goal='$(q $Goal)'" }
+                if ($Note) { $sets += "gate_note='$(q $Note)'" }
+                Exec "UPDATE phase SET $($sets -join ', ') WHERE id=$Id;"
+                Write-Host "phase #$Id updated." -ForegroundColor Green
+            }
+            default { Write-Host "phase sub-commands: add -Slug p -Position N -Name '..' [-Goal '..'] | set -Id N [-Status .. -Name .. -Goal .. -Note ..] | advance -Slug p" }
+        }
+    }
+
     'recommendations' { Query "SELECT id, COALESCE(source_issue,'') AS src, severity AS sev, status, COALESCE(github_issue,'') AS gh, substr(title,1,55) AS title, worktree FROM recommendation WHERE status='$(q $Status)' ORDER BY id LIMIT $N;" }
 
     'file-rec' {
