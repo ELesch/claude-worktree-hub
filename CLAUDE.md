@@ -139,7 +139,7 @@ record — staged candidate issues; lifecycle **proposed → verified → filed 
 dates and a `github_issue` link) · **finding_link** (related/dependency edges between findings: `related` /
 `duplicate-of` / `depends-on` / `blocks`) · **activity** (lifecycle event feed from every worktree) · **worktree**
 (ONE row per worktree, status updated as it progresses = the live monitor) · **recommendation** (out-of-scope
-follow-ups a SOLVER found while fixing its issue: proposed → filed as a GH issue / dismissed; same verify fields) · **hubfinding** (problems with the hub's OWN operating layer — prompts/config/scripts/memory/env — logged by any worktree or the orchestrator; lifecycle open → resolved/dismissed, fixed by editing a hub artifact, **never** a GH issue) · **consult** (one row per expert consultation a worktree logged — `expert`/`area`/`question`/`advice`/`decision`/`followed` (yes|partial|overridden)/`rationale`; append-only; the `overridden`+rationale rows are the signal for improving the experts).
+follow-ups a SOLVER found while fixing its issue: proposed → filed as a GH issue / dismissed; same verify fields) · **hubfinding** (problems with the hub's OWN operating layer — prompts/config/scripts/memory/env — logged by any worktree or the orchestrator; lifecycle open → resolved/dismissed, fixed by editing a hub artifact, **never** a GH issue) · **consult** (one row per expert consultation a worktree logged — `expert`/`area`/`question`/`advice`/`decision`/`followed` (yes|partial|overridden)/`rationale`; append-only; the `overridden`+rationale rows are the signal for improving the experts; the stage-two pre-PR code review is recorded here too — `expert='hub-reviewer'`, `area='code-review'`).
 
 **Monitoring every worktree:** the orchestrator `register`s each worktree at launch; the agent reports
 `progress` (working → spec-gate → pr-open, or blocked) and `recommend`s any out-of-scope issues it found; then
@@ -402,6 +402,13 @@ prompt (default `hub-product-owner`), chosen from the item's labels/area:
 The routed persona's response includes an "Also consult" field when a sibling lens is warranted; the worktree runs that follow-up. One persona per item is the default.
 User-origin issues are confirmed/right-sized, never auto-halted (the user's request outranks the persona).
 
+**Pre-PR output-review gate (stage two) — always in the prompt.** Every solver also runs the stage-two pre-PR
+gate in `WORKTREE.md` (§6b) after implementing, before the PR: it **proves the fix works** (a behavioral test)
+and gets an **independent `hub-reviewer` code review** of the diff (which also confirms each acceptance
+criterion), recorded as a `consult` (`area='code-review'`). It is autonomous — no new human checkpoint; the
+human still merges, now with a diff that has already been vetted. Both canonical prompts below carry a one-line
+reminder of it.
+
 The **canonical autonomous (simple-track) solver prompt** — fill `<N>`/`<FOLDER>`/`<BRANCH>` and the
 issue-specific guidance:
 
@@ -416,6 +423,8 @@ WORKTREE.md (above) is your operating manual — follow it. ISSUE.md (above) is 
 Where WORKTREE.md shows <FOLDER>/<BRANCH>/<N>/<M>, use this worktree's values (<M> = the PR you open).
 
 Stage one (before any code): run the stage-one product-necessity gate in WORKTREE.md — consult <ROUTED PERSONA, default hub-product-owner>, curating the issue + current code + origin + PRODUCT.md, to confirm this is real, necessary, and right-sized. HALT or ask me per that section if it isn't.
+
+Before the PR (stage two): run the pre-PR output-review gate (WORKTREE.md §6b) — prove the fix works (a test that fails without it, passes with it) and get an independent hub-reviewer code review of your diff; resolve what it raises and re-verify, then open the PR.
 
 Issue-specific steer: <issue-specific guidance>
 
@@ -448,6 +457,8 @@ merge.
 Stage one (before any code): run the stage-one product-necessity gate (WORKTREE.md §6a) ONCE for the wave,
 routed to <ROUTED PERSONA, default hub-product-owner>, judging EACH member. Drop or ask about any member the
 persona flags as not-necessary (per §2a) — do not halt the whole wave.
+
+Before the PR (stage two): run the pre-PR output-review gate (WORKTREE.md §6b) ONCE over the combined diff — prove each member's fix works and get an independent hub-reviewer review that confirms every member's acceptance criteria; resolve what it raises and re-verify, then open the single PR.
 
 Wave-specific steer: <any per-member guidance>
 
@@ -568,7 +579,7 @@ Follow the gated COMPLEX workflow:
      Use -Complex only if the piece needs its own design gate; else leave it autonomous. Commit a
      clean baseline BEFORE spawning (the helper refuses a dirty parent and pushes your branch).
    - Children PR into YOUR branch (<BRANCH>); you merge/reconcile them, then open the SINGLE PR to the default branch.
-5. Validate with <verifyCmd> (e.g. pnpm verify) + tests; open your PR to the default branch; do NOT merge.
+5. Validate with <verifyCmd> (e.g. pnpm verify) + tests, then run the STAGE-TWO pre-PR output-review gate (WORKTREE.md §6b): prove the fix works and get an independent hub-reviewer review of the assembled diff (it confirms each acceptance criterion); resolve what it raises and re-verify. Then open your PR to the default branch; do NOT merge.
 6. FINISH with a COMPLETION REPORT as your LAST output, via the shared box-table tool (same format every
    worktree uses; fill every field honestly - ✅/❌/⚠️):
        & <hub root>\format-report.ps1 -Title 'Issue #<N> "<short title>" - completion' -Rows `
@@ -579,6 +590,8 @@ Follow the gated COMPLEX workflow:
          'Changes|<N> file(s): <key areas touched>',
          'Tests|<added/updated N> - <✅ pass / ❌ fail>',
          'Verify|<✅/❌> typecheck · <✅/❌> lint  (<verifyCmd>)',
+         'Behavioral proof|<✅ test fails without fix / passes with · ⚠️ mocked (no live infra) · ❌ unproven>',
+         'Code review|<hub-reviewer: ship / fix-first · <N> defect(s) resolved · acceptance <K/K>>',
          'Migration(s)|none  (OR: <file.sql> - review-only, NOT applied to prod)',
          'PR|#<M> <url>  (base <defaultBranch>, NOT merged)',
          'Status|✅ pushed · ✅ PR opened · ⏳ awaiting your review/merge',
@@ -705,11 +718,14 @@ Steps when merging a finished PR:
      box-table with `format-report.ps1` fed by `batch show -Id N` (one row per set: worktree · issues · PR ·
      state, plus migrations applied across the batch and any dropped/deferred members).
 2. **Print the MERGE REPORT** — the final step, in the **same box-table format** the worktree used at
-   completion, so each issue reads end-to-end. **Every issue's merge ends with this report.** Render it with
+   completion, so each issue reads end-to-end. **Every issue's merge ends with this report.** The PR carries a
+   `## Pre-PR review` section (the worktree's independent `hub-reviewer` verdict + behavioral proof) — read it
+   and factor it into your merge decision alongside CI; it feeds the `Pre-PR gate` row. Render it with
    the shared tool, pulling real values (don't hand-wave a field) from
    `gh pr view <N> --json state,mergeStateStatus,mergeCommit,headRefName,closingIssuesReferences,statusCheckRollup`:
        & .\format-report.ps1 -Title 'Issue #<N> "<title>" - merge & migrate' -Rows `
          'PR|#<M> <title>',
+         'Pre-PR gate|<✅ hub-reviewer: ship · behavioral proof ✅ (from the PR ## Pre-PR review) / ⚠️ pre-dates the gate>',
          'CI/build gate|<✅ pass / ❌ fail> ("<deployment/check status>") - checked before merging',
          'Mergeable state|<✅ MERGEABLE / CLEAN  or the real gh mergeStateStatus>',
          'Merge|✅ Squash-merged as <shortSHA>, confirmed on origin/<defaultBranch>',
@@ -750,6 +766,7 @@ Steps when merging a finished PR:
    decisions that later correlated with findings/bugs) and use it to sharpen the `.claude\agents\hub-*.md`
    expert prompts. The data is structured so this is a query, not an archaeology dig.
    This includes the `hub-product-*` reviewer personas: filter to `area='product-necessity'` consults and treat `followed='overridden'` necessity calls (you proceeded despite a not-necessary verdict, or dropped one a persona thought necessary) as the signal to sharpen the personas or `PRODUCT.md`.
+   It also includes `hub-reviewer`: filter to `area='code-review'` consults and treat a `ship` verdict on a PR that later needed fixes at review/merge (a reviewer miss), or an `overridden` call, as the signal to sharpen the `hub-reviewer` prompt.
 
 ### If `database.enabled` (e.g. Supabase): database migration steps
 

@@ -37,11 +37,15 @@ Work to the standard of a **professional app-development team**:
    guidance is in the launch prompt.)
 5. Validate with `<verifyCmd>` (e.g. `pnpm verify` — typecheck + lint) and **run/add tests that genuinely
    cover the fix**.
-6. Commit, `git push -u origin <BRANCH>`, then open a PR (`gh pr create`, base `<defaultBranch>`). Use a conventional
+6. **Stage two — pre-PR output-review gate (§6b). Before opening the PR:** **prove the fix works** (ideally a
+   test that fails without it, passes with it) and get an **independent `hub-reviewer` code review** of your
+   diff (it also confirms each acceptance criterion). Resolve any blocking findings and re-verify, then record
+   the review.
+7. Commit, `git push -u origin <BRANCH>`, then open a PR (`gh pr create`, base `<defaultBranch>`). Use a conventional
    title (`fix(#<N>): …` / `feat(#<N>): …`) and put **`Fixes #<N>`** in the PR body so the issue auto-closes
    on merge. **DO NOT merge.**
-7. Finish with the **completion report** (section 4) as your **last output**.
-8. **Record to the hub ledger** (section 8).
+8. Finish with the **completion report** (section 4) as your **last output**.
+9. **Record to the hub ledger** (section 8).
 
 If the fix turns out **larger or more architectural than expected**, switch to the gated track (section 3):
 write a **proper** `SPEC.md` + `PLAN.md` and **STOP for the user's review** before implementing.
@@ -64,7 +68,9 @@ deltas:
    Otherwise leave them.
 4. **Completion report:** use the `Issues|#12,#15,#19 - <area>` form (one row), add a one-line per-member
    acceptance summary, and keep every other field as in section 4.
-5. **Batch membership.** Your worktree may belong to a **batch** (a wave fired together via `new-batch.ps1`) —
+5. **Pre-PR gate (§6b) runs ONCE over the combined diff:** the independent `hub-reviewer` reviews the whole
+   branch and confirms **each member's** acceptance criteria; the behavioral proof covers each member's symptom.
+6. **Batch membership.** Your worktree may belong to a **batch** (a wave fired together via `new-batch.ps1`) —
    this is grouping only; the deltas above are unchanged. The orchestrator rolls the batch up at merge.
 
 ## 3. Gated complex workflow (when the task is large / architectural / ambiguous)
@@ -88,7 +94,10 @@ deltas:
    `& <hub>\spawn-child.ps1 -Parent <FOLDER> -Name <piece> -Title "<tab>" -Task "<brief>" [-Complex]`
    Commit a clean baseline first (the helper refuses a dirty parent). Children PR into **your** branch;
    you assemble them and open the **single** PR to `<defaultBranch>`. Respect the depth (2) and siblings (6) caps.
-6. Validate (`<verifyCmd>` + tests), open your PR to `<defaultBranch>`, **do NOT merge**, then report + record.
+6. **Stage two — pre-PR output-review gate (§6b):** validate (`<verifyCmd>` + tests), **prove the fix works**,
+   and get an **independent `hub-reviewer` review of the assembled diff** (it also confirms each acceptance
+   criterion). Resolve any blocking findings and re-verify, then record the review.
+7. Open your PR to `<defaultBranch>`, **do NOT merge**, then report + record.
 
 ## 4. Completion report (always — your LAST output)
 
@@ -106,6 +115,8 @@ On a stage-one HALT, the report's shape changes: `Status` = `⛔ halted — not 
   'Changes|<N> file(s): <key files touched>',
   'Tests|<added/updated N> - <what they cover> - <✅ pass / ❌ fail>',
   'Verify|<✅/❌> typecheck · <✅/❌> lint  (<verifyCmd>)',
+  'Behavioral proof|<✅ test fails without fix / passes with · ⚠️ mocked (no live infra) · ❌ unproven — why>',
+  'Code review|<hub-reviewer: ship / fix-first · <N> defect(s) resolved · acceptance <K/K> met · or ⚠️ unavailable — self-reviewed>',
   'Migration(s)|none  (OR: <file.sql> - review-only, NOT applied to prod)',
   'Commits|<N> on <BRANCH> (<shortSHA>)',
   'PR|#<M> <url>  (base <defaultBranch>, NOT merged)',
@@ -145,6 +156,9 @@ They think like a professional application-development team and answer one quest
 The panel also includes three **`hub-product-*` reviewers** (`hub-product-owner` / `hub-product-user` /
 `hub-product-maintenance`); unlike the advisors above, they drive the **mandatory stage-one product-necessity
 gate** you run before writing any fix code — see **§6a**.
+
+It also includes **`hub-reviewer`**, an independent read-only code reviewer of your **diff**; it drives the
+**mandatory stage-two pre-PR output-review gate** you run after implementing, before opening the PR — see **§6b**.
 
 **When to consult:**
 - **Mandatory at the spec-gate (complex track, §3):** before you STOP to present `SPEC.md`/`PLAN.md`,
@@ -218,6 +232,54 @@ Three read-only **product-reviewer personas** are also provisioned into your `.c
 If the persona files are absent (older worktree), note "product reviewers unavailable", reason from
 `PRODUCT.md` yourself, and proceed — don't block.
 
+### 6b. Independent code review — the stage-two pre-PR gate (run AFTER implementing, before the PR)
+
+One read-only **`hub-reviewer`** agent is also provisioned into your `.claude\agents\`. It is an independent,
+adversarial reviewer of your **diff** — the back-end sibling of §6a: §6a asks "is this worth building?"
+*before* code; this asks "is what I built correct?" *before* the PR. It is the one review the hub did not have —
+everything the human sees at merge has otherwise only been checked by you.
+
+**This gate is mandatory and runs after `<verifyCmd>` + your own tests, before you open the PR** (step 6 of
+§2 / step 6 of §3). It has two parts:
+
+1. **Behavioral proof — you do this** (you have the repro). Prove the fix actually resolves the issue's
+   symptom, not just that it compiles. The gold standard is a test that **fails on the pre-fix code and passes
+   on the post-fix code**. Where the fix genuinely needs live infra this worktree lacks (§9), say so plainly
+   and fall back to the strongest available proof (a unit test with mocked externals) — **never fake a pass** (§1).
+2. **Independent review — a fresh `hub-reviewer` subagent does this.** Dispatch it **in-process** (the
+   `Agent`/Task tool with `subagent_type: hub-reviewer`, or `@hub-reviewer`) and **curate the evidence INTO the
+   request:** paste your unified diff (`git diff <defaultBranch>...HEAD`), the issue + its **acceptance
+   criteria**, and any surrounding code it needs — do NOT rely on the subagent reading your worktree's files (a
+   subagent's reads can resolve to the wrong repo root). It returns, in its fixed structure: correctness
+   defects, each acceptance criterion met/not-met, test-adequacy, and a **verdict** — `ship` | `fix-first` |
+   `needs-human`.
+
+**Act on the verdict:**
+- **`ship`** → open the PR.
+- **`fix-first`** → fix the blocking defects (staying in scope for `#<N>`), re-run `<verifyCmd>` + the
+  behavioral proof, and **re-review if the change was material**. Apply the critique with rigor — verify each
+  claim against the code first; don't blindly comply with a wrong one, don't blindly dismiss a right one.
+  Record an `overridden` consult (with rationale) for any reviewer call you decline.
+- **`needs-human`** → **STOP and ask the user** (set status `spec-gate`) before opening the PR.
+- Anything genuinely **out of scope** the reviewer flags → a §5 recommended follow-up, never scope-creep here.
+
+**Record it** (system of record + refinement loop), and put the evidence on the PR so the human merges
+informed — add a `## Pre-PR review` section to the PR body (behavioral proof + verdict + the acceptance-criteria
+checklist), alongside `## Design decisions`:
+
+```powershell
+& <hub>\review-coverage.ps1 consult -Worktree <FOLDER> -Expert hub-reviewer -Area code-review `
+    -Issue <N> -Question 'Pre-PR review of the diff for #<N>' `
+    -Advice '<verdict · N defect(s) · acceptance K/K · test-adequacy>' `
+    -Decision '<resolved M defect(s) + re-verified | opened PR on ship | gated → user>' `
+    -Followed <yes|partial|overridden> -Rationale '<why — REQUIRED if you overrode a reviewer call>'
+```
+
+This gate is **autonomous** — it adds no human checkpoint: you resolve what it finds and open the PR, and the
+human still decides at merge (now with your diff already vetted). If `hub-reviewer` is absent (older worktree),
+note "independent reviewer unavailable — self-reviewed", review your own diff against the issue + acceptance
+criteria as carefully as you can, and proceed — don't block.
+
 ## 7. Hub findings (problems with these instructions / your environment — not the repo's code)
 
 If a problem is with **how this hub is operating you** rather than with the repo you were sent to fix —
@@ -239,6 +301,7 @@ This is the hub-level sibling of §5 (Recommended follow-ups): §5 is for out-of
 
 ```powershell
 & <hub>\review-coverage.ps1 progress  -Worktree <FOLDER> -Status pr-open -Pr <M>
+& <hub>\review-coverage.ps1 consult   -Worktree <FOLDER> -Expert hub-reviewer -Area code-review -Issue <N> -Question 'Pre-PR review of the diff for #<N>' -Advice '<verdict · N defects · acceptance K/K>' -Decision '<resolved M + re-verified | ship>' -Followed <yes|partial|overridden>   # the §6b pre-PR review
 & <hub>\review-coverage.ps1 recommend -Worktree <FOLDER> -Issue <N> -Title '<title>' -Area '<area>' -Severity '<Low|Medium|High>' -Detail '<what + where + why out of scope>'   # one per follow-up
 & <hub>\review-coverage.ps1 hubfind   -Worktree <FOLDER> -Category <env|tool|prompt|config|memory|other> -Title '<short>' -Detail '<what + where + what it should be>'   # any HUB finding (see §7)
 & <hub>\review-coverage.ps1 consult   -Worktree <FOLDER> -Expert hub-<x> -Question '<decision>' -Decision '<what you decided>' -Followed <yes|partial|overridden> [-Area <a> -Advice '<...>' -Rationale '<...>' -Issue <N>]   # each expert consult (see §6)
