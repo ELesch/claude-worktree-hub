@@ -564,6 +564,12 @@ ON CONFLICT(number) DO UPDATE SET
                 }
                 elseif ($openList) {
                     Exec "UPDATE issue SET review_status='closed', updated_at=datetime('now') WHERE number NOT IN ($openList) AND review_status!='closed';"
+                    # Prune scheduling metadata for closed issues: their owned/read paths + link edges are no
+                    # longer schedulable, and leaving them makes the 'ov'/overlaps tallies (issue list/show,
+                    # dashboards, cluster planner) count against merged work. The issue row (review fields,
+                    # verdict, notes) is retained - only the overlap-graph rows are dropped.
+                    Exec "DELETE FROM issue_target WHERE issue_number IN (SELECT number FROM issue WHERE review_status='closed');"
+                    Exec "DELETE FROM issue_link WHERE issue_number IN (SELECT number FROM issue WHERE review_status='closed') OR related_number IN (SELECT number FROM issue WHERE review_status='closed');"
                 }
                 Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','issue','sync','$($open.Count) open: $new new, $upd updated');"
                 Write-Host "synced $($open.Count) open issues ($new new, $upd updated)." -ForegroundColor Green
