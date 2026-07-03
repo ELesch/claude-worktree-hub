@@ -612,6 +612,17 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
                 Exec "UPDATE project SET plan='$(q $content)', updated_at=datetime('now') WHERE slug='$(q $Slug)';"
                 Write-Host "project '$Slug' plan set ($("$content".Length) chars)." -ForegroundColor Green
             }
+            'approve' {
+                if (-not $Slug) { throw "project approve requires -Slug" }
+                $cur = (Scalar "SELECT status FROM project WHERE slug='$(q $Slug)';")
+                if (-not $cur) { throw "no project with slug '$Slug'" }
+                if ($cur -ne 'plan-gate' -and -not $Force) { throw "project '$Slug' is '$cur', not 'plan-gate'; the planner must stage the plan and set -Status plan-gate first (or pass -Force)" }
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                Exec "UPDATE project SET status='approved', updated_at=datetime('now') WHERE id=$projId;"
+                Exec "UPDATE phase SET status='gated', updated_at=datetime('now') WHERE project_id=$projId AND position=(SELECT MIN(position) FROM phase WHERE project_id=$projId);"
+                Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','approve','$(q $Slug)');"
+                Write-Host "project '$Slug' approved; phase 1 gated (clear to fire)." -ForegroundColor Green
+            }
             default { Write-Host "project sub-commands: new -Slug s -Name n [-Intent i -RepoKind existing|new] | set -Slug s [...] | set-spec/set-plan -Slug s -File f | approve -Slug s | show -Slug s | list | plan -Slug s" }
         }
     }

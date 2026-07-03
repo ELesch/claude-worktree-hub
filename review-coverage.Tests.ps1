@@ -1062,3 +1062,27 @@ Describe 'task target' {
         { & $script:rc task target -DbPath $db -Targets 'src/a.ts' } | Should -Throw
     }
 }
+
+Describe 'project approve (plan gate)' {
+    It 'transitions plan-gate -> approved and gates the first phase only' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc project set -DbPath $db -Slug 'p1' -Status plan-gate | Out-Null
+        & $script:rc project approve -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT (SELECT status FROM project WHERE slug='p1'),(SELECT status FROM phase WHERE position=1 AND project_id=1),(SELECT status FROM phase WHERE position=2 AND project_id=1);") | Should -Be 'approved|gated|pending'
+    }
+    It 'refuses to approve a project not at plan-gate (without -Force)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        { & $script:rc project approve -DbPath $db -Slug 'p1' } | Should -Throw
+    }
+    It 'approves from any status with -Force' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc project approve -DbPath $db -Slug 'p1' -Force | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'approved'
+    }
+}
