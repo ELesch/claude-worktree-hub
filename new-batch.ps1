@@ -137,9 +137,10 @@ $launchersDir = Join-Path $Hub '.launchers'
 if (-not (Test-Path $launchersDir)) { New-Item -ItemType Directory -Force -Path $launchersDir | Out-Null }
 $flags = if (Get-Command Get-LaunchFlags -ErrorAction SilentlyContinue) { Get-LaunchFlags } else { '--permission-mode auto --effort max' }
 
-# create the batch row
-$batchArgs = @('batch', 'set', '-Id', "$batchId", '-Status', 'in-process'); if ($Label) { $batchArgs += @('-Title', $Label) }
-& $rc @batchArgs | Out-Null
+# create the batch row (hashtable-splat the NAMED params: array-splatting '-Id'/'-Status' binds
+# positionally in PS7 and fails with "positional parameter cannot be found ... '-Id'" - see hub finding)
+$batchNamed = @{ Status = 'in-process' }; if ($Label) { $batchNamed.Title = $Label }
+& $rc batch set -Id $batchId @batchNamed | Out-Null
 
 # resolve names, build the fire plan (splat-ready)
 $nameMap = @{}; foreach ($s in $sets) { $r = Resolve-SetName $s; $nameMap[$s.Lowest] = @{ Name = $r.Name; Branch = $r.Branch } }

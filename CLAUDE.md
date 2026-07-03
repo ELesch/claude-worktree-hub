@@ -235,6 +235,13 @@ scope/severity carried over. See the **Issue lane** section above for the full d
 **Overlap semantics:** two issues *conflict* when both **own** the same path (blocks co-scheduling);
 different files in the same directory is a *soft* note (shown, non-blocking) — the judgement call stays yours.
 
+**Shared surfaces (record as reads, not owns):** integration files that almost every feature touches — the
+app entrypoint (e.g. `src/main.ts`), global styles (`src/style.css`), the HTML shell (`index.html`) — must be
+recorded in **`-Reads`**, never `-Targets`. Recording them as *owns* makes the overlap graph collide on the
+one file they all share and needlessly **serializes** a wave that is otherwise file-disjoint. Their conflicts
+are additive unions reconciled at assembly, so when reviewing a UI issue, list these in `-Reads` and treat
+them as *expected merge-reconciliation points* rather than blockers.
+
 ### Batches (plan-and-fire waves) — Phase 3
 
 A **batch** is a persisted collection of worktree sessions fired as one wave; a **set** is the issues one
