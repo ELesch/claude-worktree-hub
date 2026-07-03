@@ -1027,3 +1027,28 @@ Describe 'task add / set' {
         { & $script:rc task add -DbPath $db -Phase 99 -Name 't' } | Should -Throw
     }
 }
+
+Describe 'task target' {
+    It 'records owned and read paths (separator-split, like issue record-review)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 't' | Out-Null
+        & $script:rc task target -DbPath $db -Task 1 -Targets 'src/a.ts; src/b.ts' -Reads 'src/main.ts' | Out-Null
+        (& sqlite3 $db "SELECT count(*) FROM task_target WHERE task_id=1 AND ownership='owns';") | Should -Be '2'
+        (& sqlite3 $db "SELECT path FROM task_target WHERE task_id=1 AND ownership='reads';") | Should -Be 'src/main.ts'
+    }
+    It 're-running replaces the prior targets (idempotent)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc task add -DbPath $db -Phase 1 -Name 't' | Out-Null
+        & $script:rc task target -DbPath $db -Task 1 -Targets 'src/a.ts' | Out-Null
+        & $script:rc task target -DbPath $db -Task 1 -Targets 'src/c.ts' | Out-Null
+        (& sqlite3 $db "SELECT group_concat(path) FROM task_target WHERE task_id=1;") | Should -Be 'src/c.ts'
+    }
+    It 'throws without -Task' {
+        $db = New-TempDb
+        { & $script:rc task target -DbPath $db -Targets 'src/a.ts' } | Should -Throw
+    }
+}

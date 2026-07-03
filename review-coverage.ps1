@@ -680,6 +680,18 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
                 Exec "UPDATE task SET $($sets -join ', ') WHERE id=$Id;"
                 Write-Host "task #$Id updated." -ForegroundColor Green
             }
+            'target' {
+                if (-not $Task) { throw "task target requires -Task <task id>" }
+                Exec "DELETE FROM task_target WHERE task_id=$Task;"
+                foreach ($p in @($Targets -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+                    Exec "INSERT INTO task_target(task_id,path,ownership) VALUES($Task,'$(q $p)','owns');"
+                }
+                foreach ($p in @($Reads -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+                    Exec "INSERT INTO task_target(task_id,path,ownership) VALUES($Task,'$(q $p)','reads');"
+                }
+                $owns = (Scalar "SELECT count(*) FROM task_target WHERE task_id=$Task AND ownership='owns';")
+                Write-Host "task #$Task targets set ($owns owned)." -ForegroundColor Green
+            }
             default { Write-Host "task sub-commands: add -Phase <phaseId> -Name '..' [-Brief '..' | -File brief.md] [-Track simple|complex] | set -Id N [-Status .. -Worktree .. -Branch .. -Pr M -Note ..] | target -Task N -Targets 'a;b' [-Reads 'c']" }
         }
     }
