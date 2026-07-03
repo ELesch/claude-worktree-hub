@@ -594,6 +594,20 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
                 Write-Host "`n=== PLAN ===" -ForegroundColor Cyan
                 Query "SELECT COALESCE(plan,'(no plan)') AS plan FROM project WHERE slug='$(q $Slug)';"
             }
+            'set-spec' {
+                if (-not $Slug -or -not $File) { throw "project set-spec requires -Slug and -File <path>" }
+                if (-not (Test-Path $File)) { throw "spec file not found: $File" }
+                $content = Get-Content -Raw -Path $File
+                Exec "UPDATE project SET spec='$(q $content)', updated_at=datetime('now') WHERE slug='$(q $Slug)';"
+                Write-Host "project '$Slug' spec set ($("$content".Length) chars)." -ForegroundColor Green
+            }
+            'set-plan' {
+                if (-not $Slug -or -not $File) { throw "project set-plan requires -Slug and -File <path>" }
+                if (-not (Test-Path $File)) { throw "plan file not found: $File" }
+                $content = Get-Content -Raw -Path $File
+                Exec "UPDATE project SET plan='$(q $content)', updated_at=datetime('now') WHERE slug='$(q $Slug)';"
+                Write-Host "project '$Slug' plan set ($("$content".Length) chars)." -ForegroundColor Green
+            }
             default { Write-Host "project sub-commands: new -Slug s -Name n [-Intent i -RepoKind existing|new] | set -Slug s [...] | set-spec/set-plan -Slug s -File f | approve -Slug s | show -Slug s | list | plan -Slug s" }
         }
     }

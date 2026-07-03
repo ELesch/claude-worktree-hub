@@ -909,3 +909,29 @@ Describe 'project set / show' {
         $out | Should -Match 'the-plan-body'
     }
 }
+
+Describe 'project set-spec / set-plan (file import)' {
+    It 'imports a multi-line markdown file (with an apostrophe) into the spec column' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        $f = Join-Path $TestDrive 'spec.md'
+        Set-Content -Path $f -Value "# Spec`n`nGoal: build it.`nIt's got an apostrophe."
+        & $script:rc project set-spec -DbPath $db -Slug 'p1' -File $f | Out-Null
+        $spec = (& sqlite3 $db "SELECT spec FROM project WHERE slug='p1';") -join "`n"
+        $spec | Should -Match '# Spec'
+        $spec | Should -Match 'apostrophe'
+    }
+    It 'set-plan imports into the plan column' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        $f = Join-Path $TestDrive 'plan.md'
+        Set-Content -Path $f -Value 'phase 1: scaffold'
+        & $script:rc project set-plan -DbPath $db -Slug 'p1' -File $f | Out-Null
+        ((& sqlite3 $db "SELECT plan FROM project WHERE slug='p1';") -join "`n") | Should -Match 'scaffold'
+    }
+    It 'throws when the file does not exist' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        { & $script:rc project set-spec -DbPath $db -Slug 'p1' -File (Join-Path $TestDrive 'nope.md') } | Should -Throw
+    }
+}
