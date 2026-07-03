@@ -1063,6 +1063,28 @@ Describe 'task target' {
     }
 }
 
+Describe 'project tier review hardening (final-review nits)' {
+    It 'phase set throws on an unknown id' {
+        $db = New-TempDb
+        { & $script:rc phase set -DbPath $db -Id 999 -Status merged } | Should -Throw
+    }
+    It 'task set throws on an unknown id' {
+        $db = New-TempDb
+        { & $script:rc task set -DbPath $db -Id 999 -Status merged } | Should -Throw
+    }
+    It 'advance does not complete the project while a later non-pending phase is still open' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        & $script:rc phase set -DbPath $db -Id 2 -Status gated | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Not -Be 'done'
+        (& sqlite3 $db "SELECT status FROM phase WHERE id=1;") | Should -Be 'done'
+    }
+}
+
 Describe 'project approve (plan gate)' {
     It 'transitions plan-gate -> approved and gates the first phase only' {
         $db = New-TempDb

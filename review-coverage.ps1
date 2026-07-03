@@ -642,6 +642,7 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
             }
             'set' {
                 if (-not $Id) { throw "phase set requires -Id <phase id>" }
+                if (-not (Scalar "SELECT id FROM phase WHERE id=$Id;")) { throw "no phase with id $Id" }
                 $sets = @("updated_at=datetime('now')")
                 if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
                 if ($Name) { $sets += "name='$(q $Name)'" }
@@ -659,7 +660,7 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
                 $curId, $curPos, $curStatus = $curLine -split '\|'
                 if ($curStatus -ne 'merged' -and -not $Force) { throw "phase $curPos is '$curStatus', not 'merged'; merge its tasks first, or pass -Force" }
                 Exec "UPDATE phase SET status='done', updated_at=datetime('now') WHERE id=$curId;"
-                $nextId = (Scalar "SELECT id FROM phase WHERE project_id=$projId AND position>$curPos AND status='pending' ORDER BY position LIMIT 1;")
+                $nextId = (Scalar "SELECT id FROM phase WHERE project_id=$projId AND position>$curPos AND status NOT IN ('done','skipped') ORDER BY position LIMIT 1;")
                 if ($nextId) {
                     Exec "UPDATE phase SET status='gated', updated_at=datetime('now') WHERE id=$nextId;"
                     Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','advance','$(q $Slug): phase $curPos done -> next gated');"
@@ -689,6 +690,7 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
             }
             'set' {
                 if (-not $Id) { throw "task set requires -Id <task id>" }
+                if (-not (Scalar "SELECT id FROM task WHERE id=$Id;")) { throw "no task with id $Id" }
                 $sets = @("updated_at=datetime('now')")
                 if ($PSBoundParameters.ContainsKey('Status')) { $sets += "status='$(q $Status)'" }
                 if ($Worktree) { $sets += "worktree='$(q $Worktree)'" }
