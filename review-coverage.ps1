@@ -632,6 +632,26 @@ WHERE t.project_id=(SELECT id FROM project WHERE slug='$(q $Slug)') ORDER BY ph.
                 Exec "UPDATE phase SET $($sets -join ', ') WHERE id=$Id;"
                 Write-Host "phase #$Id updated." -ForegroundColor Green
             }
+            'advance' {
+                if (-not $Slug) { throw "phase advance requires -Slug (project)" }
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                if (-not $projId) { throw "no project with slug '$Slug'" }
+                $curLine = (Scalar "SELECT id||'|'||position||'|'||status FROM phase WHERE project_id=$projId AND status NOT IN ('done','skipped') ORDER BY position LIMIT 1;")
+                if (-not $curLine) { throw "project '$Slug' has no advanceable phase (all done/skipped)" }
+                $curId, $curPos, $curStatus = $curLine -split '\|'
+                if ($curStatus -ne 'merged' -and -not $Force) { throw "phase $curPos is '$curStatus', not 'merged'; merge its tasks first, or pass -Force" }
+                Exec "UPDATE phase SET status='done', updated_at=datetime('now') WHERE id=$curId;"
+                $nextId = (Scalar "SELECT id FROM phase WHERE project_id=$projId AND position>$curPos AND status='pending' ORDER BY position LIMIT 1;")
+                if ($nextId) {
+                    Exec "UPDATE phase SET status='gated', updated_at=datetime('now') WHERE id=$nextId;"
+                    Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','advance','$(q $Slug): phase $curPos done -> next gated');"
+                    Write-Host "phase $curPos done; next phase gated." -ForegroundColor Green
+                } else {
+                    Exec "UPDATE project SET status='done', updated_at=datetime('now') WHERE id=$projId;"
+                    Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','done','$(q $Slug): all phases complete');"
+                    Write-Host "phase $curPos done; project '$Slug' complete." -ForegroundColor Green
+                }
+            }
             default { Write-Host "phase sub-commands: add -Slug p -Position N -Name '..' [-Goal '..'] | set -Id N [-Status .. -Name .. -Goal .. -Note ..] | advance -Slug p" }
         }
     }

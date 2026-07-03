@@ -961,3 +961,37 @@ Describe 'phase add / set' {
         { & $script:rc phase add -DbPath $db -Slug 'ghost' -Position 1 -Name 'A' } | Should -Throw
     }
 }
+
+Describe 'phase advance (phase gate)' {
+    It 'advances a merged phase to done and gates the next' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT (SELECT status FROM phase WHERE position=1 AND project_id=1),(SELECT status FROM phase WHERE position=2 AND project_id=1);") | Should -Be 'done|gated'
+    }
+    It 'refuses to advance a phase that is not merged (without -Force)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        { & $script:rc phase advance -DbPath $db -Slug 'p1' } | Should -Throw
+    }
+    It 'advances a non-merged phase with -Force' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 2 -Name 'B' | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' -Force | Out-Null
+        (& sqlite3 $db "SELECT status FROM phase WHERE position=2 AND project_id=1;") | Should -Be 'gated'
+    }
+    It 'marks the project done when the last phase advances' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        & $script:rc phase add -DbPath $db -Slug 'p1' -Position 1 -Name 'A' | Out-Null
+        & $script:rc phase set -DbPath $db -Id 1 -Status merged | Out-Null
+        & $script:rc phase advance -DbPath $db -Slug 'p1' | Out-Null
+        (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'done'
+    }
+}
