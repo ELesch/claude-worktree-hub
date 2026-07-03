@@ -843,3 +843,31 @@ Describe 'project tier schema' {
         (& sqlite3 -separator '|' $p "SELECT name,status,COALESCE(project,'null') FROM worktree WHERE name='old-wt';") | Should -Be 'old-wt|working|null'
     }
 }
+
+Describe 'project new / list' {
+    It 'creates a project with defaults (planning / existing)' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon-snake' -Name 'Neon Snake game' -Intent 'ship a playable game' | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT slug,name,status,repo_kind FROM project WHERE slug='neon-snake';") | Should -Be 'neon-snake|Neon Snake game|planning|existing'
+    }
+    It 'records repo_kind=new when requested' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p2' -Name 'P2' -RepoKind new | Out-Null
+        (& sqlite3 $db "SELECT repo_kind FROM project WHERE slug='p2';") | Should -Be 'new'
+    }
+    It 'throws without -Name' {
+        $db = New-TempDb
+        { & $script:rc project new -DbPath $db -Slug 'x' } | Should -Throw
+    }
+    It 'writes a project activity row' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        (& sqlite3 $db "SELECT event FROM activity WHERE wtype='project' AND event='new';") | Should -Be 'new'
+    }
+    It 'list shows the project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'p1' -Name 'P1' | Out-Null
+        $out = (& $script:rc project list -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'p1'
+    }
+}

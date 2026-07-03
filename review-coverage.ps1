@@ -50,6 +50,10 @@ param(
     [string]$Target,    # hub-resolve: where the fix landed (prompt|config|script|memory). NB: distinct from -Targets (issue owned-paths).
     [string]$DbPath,    # override the ledger path (tests / pre-bootstrap); default <hub>\.review\coverage.db
     [string]$Expert, [string]$Question, [string]$Advice, [string]$Decision, [string]$Followed, [string]$Rationale,   # consult fields (-Followed: yes|partial|overridden)
+    [string]$Slug, [string]$Name, [string]$Intent, [string]$RepoKind, [string]$Goal, [string]$Synopsis,   # project/phase fields
+    [string]$Brief, [string]$File,                          # task brief (inline / imported); set-spec/set-plan file
+    [int]$Position, [int]$Phase, [int]$Task, [int]$Project, # phase position; phase id; task id; worktree->project link
+    [switch]$Force,                                         # override a gate (project approve / phase advance)
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -533,6 +537,31 @@ FROM batch b ORDER BY b.id DESC LIMIT $N;
 "@
             }
             default { Write-Host "batch sub-commands: set -Id N [-Title label -Status in-process|merged|retired|aborted -Note '...'] | show -Id N | list" }
+        }
+    }
+
+    # ---- project tier: a persisted multi-phase initiative (project -> phase -> task -> worktree) ----
+    'project' {
+        switch ($Sub) {
+            'new' {
+                if (-not $Slug -or -not $Name) { throw "project new requires -Slug and -Name" }
+                $rk = if ($RepoKind) { q $RepoKind } else { 'existing' }
+                Exec "INSERT INTO project(slug,name,intent,repo_kind) VALUES('$(q $Slug)','$(q $Name)','$(q $Intent)','$rk');"
+                $projId = (Scalar "SELECT id FROM project WHERE slug='$(q $Slug)';")
+                Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('orchestrator','project','new','$(q $Slug) (#$projId)');"
+                Write-Host "project '$Slug' created (id $projId)." -ForegroundColor Green
+            }
+            'list' {
+                Query @"
+SELECT p.slug, substr(p.name,1,28) AS name, p.status,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=p.id) AS phases,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=p.id AND ph.status='done') AS ph_done,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id) AS tasks,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id AND t.status='merged') AS t_done
+FROM project p ORDER BY p.id DESC LIMIT $N;
+"@
+            }
+            default { Write-Host "project sub-commands: new -Slug s -Name n [-Intent i -RepoKind existing|new] | set -Slug s [...] | set-spec/set-plan -Slug s -File f | approve -Slug s | show -Slug s | list | plan -Slug s" }
         }
     }
 
