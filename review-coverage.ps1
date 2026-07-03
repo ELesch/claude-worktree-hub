@@ -440,7 +440,10 @@ CREATE INDEX IF NOT EXISTS ix_task_target_task ON task_target(task_id);
         $bCol = if ($Batch -gt 0) { ',batch' } else { '' }
         $bVal = if ($Batch -gt 0) { ",$Batch" } else { '' }
         $bSet = if ($Batch -gt 0) { ', batch=excluded.batch' } else { '' }
-        Exec "INSERT INTO worktree(name,wtype,issue,branch,status,note,updated_at$bCol) VALUES('$wt','$wt2',$(NullableInt $primary),'$(q $Branch)','registered','$(q $Note)',datetime('now')$bVal) ON CONFLICT(name) DO UPDATE SET wtype=excluded.wtype, issue=excluded.issue, branch=excluded.branch, updated_at=datetime('now')$bSet;"
+        $pCol = if ($Project -gt 0) { ',project' } else { '' }
+        $pVal = if ($Project -gt 0) { ",$Project" } else { '' }
+        $pSet = if ($Project -gt 0) { ', project=excluded.project' } else { '' }
+        Exec "INSERT INTO worktree(name,wtype,issue,branch,status,note,updated_at$bCol$pCol) VALUES('$wt','$wt2',$(NullableInt $primary),'$(q $Branch)','registered','$(q $Note)',datetime('now')$bVal$pVal) ON CONFLICT(name) DO UPDATE SET wtype=excluded.wtype, issue=excluded.issue, branch=excluded.branch, updated_at=datetime('now')$bSet$pSet;"
         foreach ($m in $members) { Exec "INSERT OR IGNORE INTO worktree_issue(worktree,issue_number) VALUES('$wt',$m);" }
         Exec "INSERT INTO activity(worktree,wtype,event,detail) VALUES('$wt','$wt2','registered','$(q $Branch)');"
         $label = if ($members.Count -gt 1) { "issues $($members -join ',')" } else { "issue $primary" }

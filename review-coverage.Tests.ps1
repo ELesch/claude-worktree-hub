@@ -1086,3 +1086,21 @@ Describe 'project approve (plan gate)' {
         (& sqlite3 $db "SELECT status FROM project WHERE slug='p1';") | Should -Be 'approved'
     }
 }
+
+Describe 'register -Project' {
+    It 'stamps worktree.project' {
+        $db = New-TempDb
+        & $script:rc register -DbPath $db -Worktree 'planner-p1' -WType planner -Branch 'plan/p1' -Project 3 | Out-Null
+        (& sqlite3 $db "SELECT project FROM worktree WHERE name='planner-p1';") | Should -Be '3'
+    }
+    It 'without -Project leaves project NULL' {
+        $db = New-TempDb
+        & $script:rc register -DbPath $db -Worktree 'w' -WType solver -Issue 9 -Branch 'b' | Out-Null
+        (& sqlite3 $db "SELECT COALESCE(project,'null') FROM worktree WHERE name='w';") | Should -Be 'null'
+    }
+    It 'composes with -Batch (both stamped)' {
+        $db = New-TempDb
+        & $script:rc register -DbPath $db -Worktree 'w' -WType solver -Issue 9 -Branch 'b' -Batch 5 -Project 3 | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT batch,project FROM worktree WHERE name='w';") | Should -Be '5|3'
+    }
+}
