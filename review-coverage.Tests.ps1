@@ -804,3 +804,42 @@ Describe 'ledger-to-html batch column' {
         $txt | Should -Match "\{k:'batch'"
     }
 }
+
+Describe 'project tier schema' {
+    It 'init creates the project, phase, task, and task_target tables' {
+        $db = New-TempDb
+        (& sqlite3 $db "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('project','phase','task','task_target');") | Should -Be '4'
+    }
+    It 'project has the expected columns' {
+        $db = New-TempDb
+        $cols = (& sqlite3 $db "SELECT name FROM pragma_table_info('project') ORDER BY name;") -join ','
+        $cols | Should -Be 'created_at,id,intent,name,notes,plan,planner_worktree,repo_kind,slug,spec,status,synopsis,updated_at'
+    }
+    It 'status defaults are planning / pending / planned' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('p1','P1');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'Ph1');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name) VALUES(1,1,'T1');" | Out-Null
+        (& sqlite3 -separator '|' $db "SELECT (SELECT status FROM project WHERE id=1),(SELECT status FROM phase WHERE id=1),(SELECT status FROM task WHERE id=1);") | Should -Be 'planning|pending|planned'
+    }
+    It 'phase position is unique per project' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('p1','P1');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'A');" | Out-Null
+        { & sqlite3 $db "INSERT INTO phase(project_id,position,name) VALUES(1,1,'B');" 2>&1; if ($LASTEXITCODE -ne 0) { throw 'unique' } } | Should -Throw
+    }
+    It 'adds the worktree.project column and its index, idempotently' {
+        $db = New-TempDb
+        (& sqlite3 $db "SELECT count(*) FROM pragma_table_info('worktree') WHERE name='project';") | Should -Be '1'
+        (& sqlite3 $db "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='ix_worktree_project';") | Should -Be '1'
+        { & $script:rc init -DbPath $db | Out-Null } | Should -Not -Throw
+    }
+    It 'migrates a pre-existing worktree table that lacks the project column' {
+        $p = Join-Path $TestDrive ("oldp-" + [guid]::NewGuid().ToString('N') + ".db")
+        & sqlite3 $p "CREATE TABLE worktree(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, wtype TEXT, issue INTEGER, branch TEXT, pr INTEGER, status TEXT DEFAULT 'registered', note TEXT);" | Out-Null
+        & sqlite3 $p "INSERT INTO worktree(name,status) VALUES('old-wt','working');" | Out-Null
+        & $script:rc init -DbPath $p | Out-Null
+        (& sqlite3 $p "SELECT count(*) FROM pragma_table_info('worktree') WHERE name='project';") | Should -Be '1'
+        (& sqlite3 -separator '|' $p "SELECT name,status,COALESCE(project,'null') FROM worktree WHERE name='old-wt';") | Should -Be 'old-wt|working|null'
+    }
+}

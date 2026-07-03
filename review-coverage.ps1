@@ -155,6 +155,27 @@ CREATE TABLE IF NOT EXISTS batch(
   label TEXT, status TEXT DEFAULT 'in-process',    -- in-process -> merged -> retired | aborted
   notes TEXT,                                      -- plan + results: anchors, migrations carried, what dropped/deferred
   created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS project(
+  id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, intent TEXT,
+  status TEXT DEFAULT 'planning',        -- planning -> plan-gate -> approved -> in-progress -> done | aborted
+  repo_kind TEXT DEFAULT 'existing',     -- existing | new
+  spec TEXT, plan TEXT, synopsis TEXT, planner_worktree TEXT,
+  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')), notes TEXT);
+CREATE TABLE IF NOT EXISTS phase(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, position INTEGER NOT NULL,
+  name TEXT NOT NULL, goal TEXT,
+  status TEXT DEFAULT 'pending',         -- pending -> gated -> active -> merged -> done | skipped
+  gate_note TEXT,
+  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(project_id, position));
+CREATE TABLE IF NOT EXISTS task(
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, phase_id INTEGER NOT NULL,
+  name TEXT NOT NULL, brief TEXT, track TEXT DEFAULT 'simple',
+  status TEXT DEFAULT 'planned',         -- planned -> approved -> in-progress -> pr-open -> merged | dropped
+  worktree TEXT, branch TEXT, pr INTEGER,
+  created_at TEXT DEFAULT (datetime('now')), updated_at TEXT DEFAULT (datetime('now')), notes TEXT);
+CREATE TABLE IF NOT EXISTS task_target(
+  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, path TEXT NOT NULL, ownership TEXT DEFAULT 'owns');
 CREATE INDEX IF NOT EXISTS ix_activity_at ON activity(at);
 CREATE INDEX IF NOT EXISTS ix_finding_status ON finding(status);
 CREATE INDEX IF NOT EXISTS ix_worktree_status ON worktree(status);
@@ -167,6 +188,10 @@ CREATE INDEX IF NOT EXISTS ix_worktree_issue_wt ON worktree_issue(worktree);
 CREATE INDEX IF NOT EXISTS ix_worktree_issue_issue ON worktree_issue(issue_number);
 CREATE INDEX IF NOT EXISTS ix_hubfinding_status ON hubfinding(status);
 CREATE INDEX IF NOT EXISTS ix_consult_expert ON consult(expert);
+CREATE INDEX IF NOT EXISTS ix_phase_project ON phase(project_id);
+CREATE INDEX IF NOT EXISTS ix_task_phase ON task(phase_id);
+CREATE INDEX IF NOT EXISTS ix_task_project ON task(project_id);
+CREATE INDEX IF NOT EXISTS ix_task_target_task ON task_target(task_id);
 '@
         # migrate pre-existing DBs: CREATE TABLE IF NOT EXISTS won't add columns to an existing table.
         $verifyCols = [ordered]@{ verdict = 'TEXT'; confidence = 'TEXT'; orig_severity = 'TEXT'; scope = 'TEXT'; fixed_by = 'TEXT'; verify_notes = 'TEXT'; verified_at = 'TEXT'; completed_at = 'TEXT' }
@@ -178,6 +203,8 @@ CREATE INDEX IF NOT EXISTS ix_consult_expert ON consult(expert);
         $wtHave = @((& sqlite3 $db "SELECT name FROM pragma_table_info('worktree');") -split "`r?`n" | ForEach-Object { $_.Trim() })
         if ($wtHave -notcontains 'batch') { Exec "ALTER TABLE worktree ADD COLUMN batch INTEGER;" }
         Exec "CREATE INDEX IF NOT EXISTS ix_worktree_batch ON worktree(batch);"
+        if ($wtHave -notcontains 'project') { Exec "ALTER TABLE worktree ADD COLUMN project INTEGER;" }
+        Exec "CREATE INDEX IF NOT EXISTS ix_worktree_project ON worktree(project);"
         Write-Host "initialized $db" -ForegroundColor Green
     }
 
