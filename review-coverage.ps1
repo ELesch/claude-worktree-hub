@@ -1007,5 +1007,9 @@ LIMIT $lim;
         Write-Host "  issue    : issue sync | issue unreviewed | issue list [-Status s] | issue show -Id N"
         Write-Host "             issue record-review -Id N -Targets 'a;b' [-Reads 'c' -Severity .. -Effort .. -Track simple|complex -Verdict .. -Note .. -Related '1,2' -DependsOn '3']"
         Write-Host "             issue approve -Id N | issue dismiss -Id N | issue next [-N k] | issue clusters [-MaxIssues 4 -MaxFiles 8]    (review fan-out is orchestrator-driven; gate enforced in new-worktree.ps1)"
+        Write-Host "  project  : project new -Slug s -Name n [-Intent i -RepoKind existing|new] | set -Slug s [-Status .. -Synopsis .. -Worktree planner -Note ..]"
+        Write-Host "             project set-spec -Slug s -File spec.md | set-plan -Slug s -File plan.md | approve -Slug s | show -Slug s | list | plan -Slug s"
+        Write-Host "  phase    : phase add -Slug s -Position N -Name n [-Goal g] | set -Id N [-Status .. -Name .. -Goal .. -Note ..] | advance -Slug s"
+        Write-Host "  task     : task add -Phase <phaseId> -Name n [-Brief '..' | -File brief.md -Track simple|complex] | set -Id N [-Status .. -Worktree .. -Branch .. -Pr M] | target -Task N -Targets 'a;b' [-Reads 'c']"
     }
 }

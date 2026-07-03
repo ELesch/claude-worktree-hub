@@ -1104,3 +1104,13 @@ Describe 'register -Project' {
         (& sqlite3 -separator '|' $db "SELECT batch,project FROM worktree WHERE name='w';") | Should -Be '5|3'
     }
 }
+
+Describe 'help lists the project lane' {
+    It 'the default help mentions project / phase / task' {
+        $db = New-TempDb
+        $out = (& $script:rc help -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'project new'
+        $out | Should -Match 'phase add'
+        $out | Should -Match 'task add'
+    }
+}
