@@ -12,6 +12,29 @@
 
 ---
 
+## Corrections applied during execution
+
+Independent review + TDD during execution surfaced four defects **in this plan's own code/tests**. The
+**committed code on `feat/project-tier-execution` is the source of truth**; the task code blocks below predate
+these fixes (kept for provenance). The corrections:
+
+1. **Task 5 test regex** — `Save-TaskBundle`'s slug assertion `'slug ..neon'` (two chars) contradicted the
+   single-backtick code-span output `` (slug `neon`) ``; fixed to `` 'slug `neon`' ``.
+2. **Task 7 `$phase`/`$Phase` collision (serious)** — the `[int]$Phase` parameter and the local phase-object
+   `$phase = $plan.Phase` are the *same* variable (PowerShell is case-insensitive), so assigning the object to
+   the int-typed variable threw on every run. Fixed by renaming the local object to **`$ph`** throughout
+   `fire-phase.ps1` (the `-Phase <position>` parameter is unchanged). Applies to the Task 8 fire block too.
+3. **Task 7 skipped render** — the driver listed `-Only`/`-Exclude` narrowing under "skipped (not fireable)",
+   which is dishonest (a narrowed task IS fireable). Fixed to show only genuine `status=*` skips; `-Only`/
+   `-Exclude` narrow silently, matching `new-batch.ps1`.
+4. **Task 8 non-interactive guard** — `[Environment]::UserInteractive` is unreliable (can be `$true` while
+   `Read-Host` still fails under `-NonInteractive`), so the guard now wraps `Read-Host` in try/catch and treats
+   its failure as the non-interactive signal, yielding the clear message.
+
+Additionally, an early hardening pass (`fix(hub): harden M2 ledger-lib readers`) fixed three input-robustness
+gaps in the Task 1–4 helpers (newline-in-short-field misalignment via a new `SqlText` SQL helper; a dup-owns
+self-collision via a `HashSet`; a defensive throw on a missing name-map key), each with regression tests.
+
 ## Scope & roadmap
 
 This plan is **Milestone 2 (Execution)** only. It consumes M1's tables (`project`/`phase`/`task`/`task_target` + `worktree.project`, all merged in PR #22) and delivers the "create worktrees from ledger staging" machinery. The remaining milestones (each its own plan, written when reached) are unchanged from the M1 roadmap:
