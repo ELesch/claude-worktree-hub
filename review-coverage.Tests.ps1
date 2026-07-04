@@ -1507,3 +1507,121 @@ Describe 'fire-phase fire guards' {
         (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
     }
 }
+
+Describe 'New-TaskSeedPrompt (project task-solver prompt, in hub-lib)' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'renders the task identity, owned files, ledger pointer, and PR rule' {
+        $cmd = [pscustomobject]@{ Task = 7; TaskName = 'render loop'; Owns = @('src/render.ts', 'src/game.ts'); Name = 'task-7-render-loop'; Branch = 'feat/task-7-render-loop' }
+        $proj = [pscustomobject]@{ Name = 'Neon Snake'; Slug = 'neon' }
+        $p = New-TaskSeedPrompt $cmd $proj 2 'me/neon' 'C:\hub' 'main'
+        $p | Should -Match '@WORKTREE.md'
+        $p | Should -Match '@TASK.md'
+        $p | Should -Match 'task-solver for TASK #7'
+        $p | Should -Match 'src/render\.ts, src/game\.ts'
+        $p | Should -Match 'task set -Id 7 -Status pr-open'
+        $p | Should -Match 'base main'
+        $p | Should -Match 'project plan -Slug neon'
+    }
+    It 'tells a task-solver to SKIP the necessity gate and add no Fixes line (ledger task, not an issue)' {
+        $cmd = [pscustomobject]@{ Task = 3; TaskName = 't'; Owns = @('a.ts'); Name = 'task-3-t'; Branch = 'feat/task-3-t' }
+        $proj = [pscustomobject]@{ Name = 'P'; Slug = 'p' }
+        $p = New-TaskSeedPrompt $cmd $proj 1 'me/p' 'C:\hub' 'main'
+        $p | Should -Match 'SKIP the stage-one'
+        $p | Should -Match "no 'Fixes #'"
+    }
+    It 'falls back to (see TASK.md) when no owned paths are supplied' {
+        $cmd = [pscustomobject]@{ Task = 1; TaskName = 't'; Owns = @(); Name = 'task-1-t'; Branch = 'feat/task-1-t' }
+        $proj = [pscustomobject]@{ Name = 'P'; Slug = 'p' }
+        (New-TaskSeedPrompt $cmd $proj 1 'me/p' 'C:\hub' 'main') | Should -Match 'see TASK.md'
+    }
+}
+
+Describe 'New-PlannerSeedPrompt (gated planner prompt, in hub-lib)' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'renders identity, the necessity gate, ledger-staging commands (real M1 verbs), and the gate stop' {
+        $p = New-PlannerSeedPrompt -Name 'Neon Snake game' -Slug 'neon-snake' -ProjectId '4' `
+            -Folder 'planner-neon-snake' -Branch 'plan/neon-snake' -Repo 'me/neon' -Hub 'C:\hub'
+        $p | Should -Match '@WORKTREE.md'
+        $p | Should -Match 'PLANNER for project "Neon Snake game"'
+        $p | Should -Match 'slug neon-snake'
+        $p | Should -Match 'project id 4'
+        $p | Should -Match 'hub-principal'          # default necessity persona
+        $p | Should -Match 'project set-spec -Slug neon-snake -File'
+        $p | Should -Match 'project set-plan -Slug neon-snake -File'
+        $p | Should -Match 'phase add -Slug neon-snake -Position'
+        $p | Should -Match 'task add -Phase'
+        $p | Should -Match 'task target -Task .* -Targets'
+        $p | Should -Match '-Status plan-gate'
+        $p | Should -Match 'progress -Worktree planner-neon-snake -Status spec-gate'
+        $p | Should -Match 'Begin\.'
+    }
+    It 'prepends the preamble when given and omits it when empty' {
+        $withPre = New-PlannerSeedPrompt -Name 'P' -Slug 'p' -Folder 'planner-p' -Branch 'plan/p' -Hub 'C:\hub' -Preamble '/superpowers:using-superpowers'
+        $withPre | Should -Match '/superpowers:using-superpowers'
+        $noPre = New-PlannerSeedPrompt -Name 'P' -Slug 'p' -Folder 'planner-p' -Branch 'plan/p' -Hub 'C:\hub' -Preamble ''
+        ($noPre -split "`n")[0].Trim() | Should -Be '@WORKTREE.md'
+    }
+    It 'accepts a custom persona' {
+        $p = New-PlannerSeedPrompt -Name 'P' -Slug 'p' -Folder 'planner-p' -Branch 'plan/p' -Hub 'C:\hub' -Persona 'hub-architect'
+        $p | Should -Match 'hub-architect'
+    }
+}
+
+Describe 'new-project.ps1 preview + guards (read-only)' {
+    BeforeAll { $script:np = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'new-project.ps1') }
+    It 'parses with no syntax errors' {
+        $errs = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($script:np, [ref]$null, [ref]$errs) | Out-Null
+        @($errs).Count | Should -Be 0
+    }
+    It '-DryRun prints the plan + planner prompt and creates no project row' {
+        $db = New-TempDb
+        $out = (& $script:np -Name 'Neon Snake game' -Intent 'ship a game' -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'planner-neon-snake-game'
+        $out | Should -Match 'plan/neon-snake-game'
+        $out | Should -Match 'PLANNER for project'
+        $out | Should -Match '@WORKTREE.md'
+        $out | Should -Match 'project set-spec'
+        $out | Should -Match 'task target .* -Targets'
+        $out | Should -Match 'plan-gate'
+        $out | Should -Match 'dry-run'
+        (& sqlite3 $db "SELECT count(*) FROM project;") | Should -Be '0'
+    }
+    It '-NewRepo throws a clear Milestone 4 guard (no bootstrapping yet)' {
+        $db = New-TempDb
+        { & $script:np -Name 'X' -NewRepo 'me/x' -DryRun -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*Milestone 4*'
+    }
+    It '-Slug overrides the derived slug' {
+        $db = New-TempDb
+        $out = (& $script:np -Name 'Neon Snake game' -Slug 'snake' -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'planner-snake'
+        $out | Should -Not -Match 'planner-neon-snake-game'
+    }
+    It '-DryRun notes an existing slug without creating anything' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('neon-snake-game','old');" | Out-Null
+        $out = (& $script:np -Name 'Neon Snake game' -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'already exists'
+        (& sqlite3 $db "SELECT count(*) FROM project;") | Should -Be '1'
+    }
+}
+
+Describe 'new-project.ps1 create-path guards (real, non-dry-run)' {
+    BeforeAll { $script:np = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'new-project.ps1') }
+    It 'refuses a duplicate slug on the real path and mutates nothing (throws before provisioning)' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('neon-snake-game','old');" | Out-Null
+        $before = & sqlite3 $db "SELECT (SELECT count(*) FROM project)||'/'||(SELECT count(*) FROM worktree);"
+        { & $script:np -Name 'Neon Snake game' -NoLaunch -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*already exists*'
+        (& sqlite3 $db "SELECT (SELECT count(*) FROM project)||'/'||(SELECT count(*) FROM worktree);") | Should -Be $before
+    }
+    It 'declares the create + windowed-launch pieces (integration path)' {
+        $src = Get-Content $script:np -Raw
+        $src | Should -Match 'project new -Slug'
+        $src | Should -Match 'New-PlannerSeedPrompt'
+        $src | Should -Match 'register -Worktree \$folder -WType planner -Project'
+        $src | Should -Match 'project set -Slug \$slug -Worktree \$folder'
+        $src | Should -Match 'Start-Process'
+        $src | Should -Match 'claude-launch\.ps1'
+    }
+}

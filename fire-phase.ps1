@@ -40,35 +40,6 @@ $phLabel = if ($ph) { "phase $($ph.Position) '$($ph.Name)' [$($ph.Status)]" } el
 # name each fireable task the same way the fire step will (so preview == fire)
 function Resolve-TaskName($t) { $n = Get-TaskName -Id $t.Id -Name $t.Name; [pscustomobject]@{ Name = $n; Branch = "feat/$n" } }
 
-# The canonical task-solver seed prompt (spec §12): @-mentions WORKTREE.md + TASK.md, names the owned files,
-# and points at the ledger for the full design. Built here because the launcher needs it (docs land in M3).
-function New-TaskSeedPrompt($Cmd, $Proj, $PhasePos, $Repo, $Hub, $DefaultBranch) {
-    $owns = if (@($Cmd.Owns).Count) { ($Cmd.Owns -join ', ') } else { '(see TASK.md)' }
-    return @"
-@WORKTREE.md
-@TASK.md
-
-You are the autonomous task-solver for TASK #$($Cmd.Task) "$($Cmd.TaskName)" - project "$($Proj.Name)" (slug $($Proj.Slug)), phase $PhasePos (repo $Repo).
-Worktree: $($Cmd.Name)   Branch: $($Cmd.Branch)
-
-WORKTREE.md is your operating manual; TASK.md is your brief (both force-included above). You OWN exactly these
-files: $owns. Do NOT edit files owned by a sibling task in this phase. The full project design is in the ledger:
-    & "$Hub\review-coverage.ps1" project plan -Slug $($Proj.Slug)
-
-Implement per repo conventions - research the root cause, follow existing patterns, write clean maintainable
-code, and surface problems honestly; never paper over failures. Prove it works with a test that fails without
-your change and passes with it. Then run the STAGE-TWO pre-PR output-review gate (WORKTREE.md 6b): get an
-independent hub-reviewer review of your diff, resolve what it raises, and re-verify.
-
-Open a PR (base $DefaultBranch); do NOT merge. Record progress on the ledger:
-    & "$Hub\review-coverage.ps1" task set -Id $($Cmd.Task) -Status pr-open -Pr <PR#>
-    & "$Hub\review-coverage.ps1" progress -Worktree $($Cmd.Name) -Status pr-open -Pr <PR#>
-Finish with a completion report (format-report.ps1) and record any out-of-scope finds via recommend.
-
-Begin.
-"@
-}
-
 # ---- preview ----
 Write-Host "=== fire-phase: $($proj.Slug) - $phLabel ===" -ForegroundColor Cyan
 Write-Host ("    project '{0}' [{1}]  -  {2} fireable task(s)" -f $proj.Name, $proj.Status, @($plan.Fireable).Count) -ForegroundColor DarkGray

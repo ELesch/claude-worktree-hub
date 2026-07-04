@@ -465,6 +465,48 @@ Wave-specific steer: <any per-member guidance>
 Begin.
 ```
 
+#### Project-lane seed prompts (planner & task-solver)
+
+The **project lane** (`project → phase → task`; full design in `docs/superpowers/specs/2026-07-03-projects-phases-tasks-design.md`) uses two canonical seed prompts, both emitted for you by the drivers — you don't hand-write them. They live as pure builders in `hub-lib.ps1` (`New-PlannerSeedPrompt`, `New-TaskSeedPrompt`) so the driver and the docs never drift.
+
+**Planner prompt** — emitted by `new-project.ps1` into the planner worktree's launcher. Gated: the planner writes the design **into the ledger** and STOPS at the plan gate; it writes no product code. Skeleton (identity/id filled in per project):
+
+```text
+<complexPromptPreamble, e.g. /superpowers:using-superpowers>
+
+@WORKTREE.md
+
+You are the PLANNER for project "<NAME>" (slug <SLUG>, project id <PID>) in repo <owner/repo>.
+Worktree: planner-<SLUG>   Branch: plan/<SLUG>.  You write the DESIGN into the ledger, NOT product code.
+
+0. NECESSITY: consult hub-principal (intent + PRODUCT.md + existing code); record the consult; HALT if not worth doing.
+1. RESEARCH / ARCHITECT (subagents): existing repo -> map surfaces; new repo -> architect from PRODUCT.md.
+2. STAGE THE PLAN IN THE LEDGER (compose to a scratch file, then import):
+     project set-spec -Slug <SLUG> -File spec.scratch.md   ;   project set-plan -Slug <SLUG> -File plan.scratch.md
+     phase add -Slug <SLUG> -Position <k> -Name '<phase>' -Goal '<done means>'
+     task add -Phase <phaseId> -Name '<task>' -File task.scratch.md -Track simple|complex
+     task target -Task <taskId> -Targets '<owned;owned2>' -Reads '<shared>'      # YOU guarantee intra-phase disjointness
+3. GATE: project set -Slug <SLUG> -Status plan-gate  ;  progress -Worktree planner-<SLUG> -Status spec-gate
+   Present the phase/task breakdown (format-report.ps1) and WAIT for approval. Fire nothing; write no code.
+```
+
+**Task-solver prompt** — emitted by `fire-phase.ps1` into each fired task's launcher. Autonomous, sourced from a **task** (not a GitHub issue): its necessity was decided at the plan gate, so it runs **no** stage-one product-necessity gate and adds **no `Fixes #`** line. Skeleton:
+
+```text
+@WORKTREE.md
+@TASK.md
+
+You are the autonomous task-solver for TASK #<TID> "<task name>" - project "<NAME>" (slug <SLUG>), phase <k> (repo <owner/repo>).
+Worktree: task-<TID>-<slug>   Branch: feat/task-<TID>-<slug>
+
+You OWN exactly these files: <owned paths>. Do NOT edit a sibling task's files. Full design: project plan -Slug <SLUG>.
+This is a PROJECT TASK, not an issue: SKIP the stage-one necessity gate (WORKTREE.md §6a); add NO 'Fixes #' line.
+Prove it works (a test that fails without the change, passes with it), run the stage-two hub-reviewer gate (§6b),
+then open a PR (base <defaultBranch>); do NOT merge. Record: task set -Id <TID> -Status pr-open -Pr <M>.
+```
+
+A task worktree carries `@TASK.md` (the brief + owned/read paths, written from the ledger by `new-worktree.ps1 -Task`) exactly as an issue worktree carries `@ISSUE.md`.
+
 **Complex worktrees** (multi-file / architectural / new subsystem / ambiguous or open-ended): use the
 **gated workflow** in the next section. Their prompt is **prepended with the `complexPromptPreamble`** from
 `hub.config.json` (default `/superpowers:using-superpowers` — requires the superpowers plugin; set to `""` to
@@ -767,6 +809,33 @@ Steps when merging a finished PR:
    expert prompts. The data is structured so this is a query, not an archaeology dig.
    This includes the `hub-product-*` reviewer personas: filter to `area='product-necessity'` consults and treat `followed='overridden'` necessity calls (you proceeded despite a not-necessary verdict, or dropped one a persona thought necessary) as the signal to sharpen the personas or `PRODUCT.md`.
    It also includes `hub-reviewer`: filter to `area='code-review'` consults and treat a `ship` verdict on a PR that later needed fixes at review/merge (a reviewer miss), or an `overridden` call, as the signal to sharpen the `hub-reviewer` prompt.
+
+### Project phases: task merge → phase rollup → advance
+
+A **project** fires **one phase at a time**; each phase is a wave of task worktrees (one PR each). Two hard gates bracket it:
+
+- **Plan gate:** no phase fires until `project.status='approved'` (enforced in `fire-phase.ps1` and `new-worktree.ps1 -Task`). You clear it after reviewing the planner's staged plan (`review-coverage.ps1 project show -Slug <slug>` / `project plan -Slug <slug>`) with `review-coverage.ps1 project approve -Slug <slug>`.
+- **Phase gate:** `fire-phase.ps1` refuses phase N+1 until phase N is `merged` (all priors done/merged/skipped). `-Force` overrides (emergencies only).
+
+**Merge a task PR** — the normal **merge → migrate** steps above, plus stamp the ledger:
+```powershell
+gh pr merge <M> --squash --delete-branch
+& .\review-coverage.ps1 task set -Id <TID> -Status merged
+& .\review-coverage.ps1 progress -Worktree task-<TID>-<slug> -Status merged
+```
+Render the per-task merge box-table exactly as for an issue — the task is the unit, so the top row reads `Task #<TID> (project <slug>, phase <k>)` instead of `Issue #<N>`.
+
+**Phase rollup — when the LAST task of a phase merges:**
+```powershell
+& .\review-coverage.ps1 phase set -Id <phaseId> -Status merged
+```
+Render a **phase box-table** (`format-report.ps1` fed by `project show -Slug <slug>`, filtered to that phase): one row per task (name · worktree · PR · state), the migrations applied in the phase, and any dropped tasks. Then run the **human phase gate** and fire the next phase:
+```powershell
+& .\review-coverage.ps1 phase advance -Slug <slug>   # marks this phase done, gates the next (refuses unless merged; -Force overrides)
+& .\fire-phase.ps1 -Project <slug>                    # preview the newly-gated phase; add -Fire -Yes to launch it
+```
+
+**Project rollup — when the last phase advances with no successor**, `phase advance` flips the project to `done`. Render the closing **project box-table** (one row per phase: position · name · task merged/total · state), then retire the planner worktree: `.\retire-worktree.ps1 -Name planner-<slug> -DeleteBranch` (the planner branch has no PR — it wrote to the ledger, not code). A per-project `monitor` summary section lands in Milestone 5.
 
 ### If `database.enabled` (e.g. Supabase): database migration steps
 

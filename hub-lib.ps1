@@ -2,7 +2,7 @@
   hub-lib.ps1 - shared helpers for the claude-worktree-hub.
   Dot-source it:  . "$PSScriptRoot\hub-lib.ps1"
   Functions: ConvertTo-Slug, Get-IssueAttachmentUrls, Save-IssueImages,
-             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Add-HubExclude, Copy-HubExperts
+             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Add-HubExclude, Copy-HubExperts
   Requires $HubConfig in scope: dot-source hub-config.ps1 before hub-lib.ps1.
 #>
 
@@ -258,6 +258,92 @@ function Save-TaskBundle {
     $taskMd = Join-Path $Dest "TASK.md"
     [System.IO.File]::WriteAllText($taskMd, ($lines -join $nl), (New-Object System.Text.UTF8Encoding($false)))
     return $taskMd
+}
+
+function New-TaskSeedPrompt($Cmd, $Proj, $PhasePos, $Repo, $Hub, $DefaultBranch) {
+    # The canonical PROJECT task-solver seed prompt (design §12). A task is LEDGER-NATIVE (no GitHub issue) and
+    # its necessity was already decided at the project plan gate, so — unlike an issue solver — it runs NO
+    # stage-one necessity gate and puts NO 'Fixes #' in the PR. Pure/string-only so it is unit-testable;
+    # emitted into the launcher by fire-phase.ps1. $Cmd = a Get-PhaseFireCommands row (.Task .TaskName .Owns
+    # .Name .Branch); $Proj = the project object (.Name .Slug).
+    $owns = if (@($Cmd.Owns).Count) { ($Cmd.Owns -join ', ') } else { '(see TASK.md)' }
+    return @"
+@WORKTREE.md
+@TASK.md
+
+You are the autonomous task-solver for TASK #$($Cmd.Task) "$($Cmd.TaskName)" - project "$($Proj.Name)" (slug $($Proj.Slug)), phase $PhasePos (repo $Repo).
+Worktree: $($Cmd.Name)   Branch: $($Cmd.Branch)
+
+WORKTREE.md is your operating manual; TASK.md is your brief (both force-included above). You OWN exactly these
+files: $owns. Do NOT edit files owned by a sibling task in this phase. The full project design is in the ledger:
+    & "$Hub\review-coverage.ps1" project plan -Slug $($Proj.Slug)
+
+This is a PROJECT TASK, not a GitHub issue: its necessity was decided at the plan gate, so SKIP the stage-one
+product-necessity gate (WORKTREE.md §6a), and there is no issue to close - add NO 'Fixes #' line to the PR.
+
+Implement per repo conventions - research the root cause, follow existing patterns, write clean maintainable
+code, and surface problems honestly; never paper over failures. Prove it works with a test that fails without
+your change and passes with it. Then run the STAGE-TWO pre-PR output-review gate (WORKTREE.md §6b): get an
+independent hub-reviewer review of your diff, resolve what it raises, and re-verify.
+
+Open a PR (base $DefaultBranch); do NOT merge. Record progress on the ledger:
+    & "$Hub\review-coverage.ps1" task set -Id $($Cmd.Task) -Status pr-open -Pr <PR#>
+    & "$Hub\review-coverage.ps1" progress -Worktree $($Cmd.Name) -Status pr-open -Pr <PR#>
+Finish with a completion report (format-report.ps1) and record any out-of-scope finds via recommend.
+
+Begin.
+"@
+}
+
+function New-PlannerSeedPrompt {
+    # The canonical gated PLANNER seed prompt (design §11). The planner writes the DESIGN (spec + plan + phases
+    # + file-disjoint tasks) INTO the ledger, then STOPS at the plan gate - it writes NO product code. Self-
+    # contained (works before WORKTREE.md gains a planner section) and uses the REAL review-coverage.ps1 verbs
+    # (phase add -Slug/-Position, task add -Phase/-File, task target -Targets/-Reads). Pure/string-only so it is
+    # unit-testable; emitted into the launcher by new-project.ps1. NOTE: the id param is -ProjectId, never $Pid
+    # ($PID is a PowerShell automatic variable).
+    param(
+        [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Slug,
+        [string]$ProjectId = '<pid>',
+        [Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Branch,
+        [string]$Repo = '<owner/repo>', [Parameter(Mandatory)][string]$Hub,
+        [string]$Persona = 'hub-principal', [string]$Preamble = '/superpowers:using-superpowers'
+    )
+    $pre = if ($Preamble) { "$Preamble`n`n" } else { '' }
+    return @"
+$pre@WORKTREE.md
+
+You are the PLANNER for project "$Name" (slug $Slug, project id $ProjectId) in repo $Repo.
+Worktree: $Folder   Branch: $Branch.  You write the DESIGN into the ledger, NOT product code.
+
+WORKTREE.md is your operating manual. Produce a spec + plan + phase/task breakdown, STAGE IT ALL IN THE LEDGER
+via the commands below, then STOP for my approval. Use in-process subagents for parallel research - NEVER a
+headless 'claude --print' (it bills off-subscription).
+
+0. NECESSITY (stage zero): consult $Persona in-process (curate the intent + $Hub\PRODUCT.md + any existing
+   code) to confirm this initiative is worth doing and right-sized. Record the consult. HALT and ask me if not.
+1. RESEARCH / ARCHITECT (subagents in parallel):
+     - existing repo -> map the affected surfaces, constraints, and conventions.
+     - new / blank repo -> design the architecture from PRODUCT.md (stack, modules, data, boundaries).
+2. STAGE THE PLAN IN THE LEDGER (compose long-form docs to a scratch file, then import - avoids CLI quoting):
+     - Spec (problem, requirements, constraints, acceptance, the necessity verdict) -> spec.scratch.md, then
+         & "$Hub\review-coverage.ps1" project set-spec -Slug $Slug -File spec.scratch.md
+     - Plan (architecture, the phase breakdown, risks, test strategy) -> plan.scratch.md, then
+         & "$Hub\review-coverage.ps1" project set-plan -Slug $Slug -File plan.scratch.md
+     - ORDERED PHASES (position 1,2,3...; put work that must land first in an EARLIER phase):
+         & "$Hub\review-coverage.ps1" phase add -Slug $Slug -Position <k> -Name '<phase>' -Goal '<what done means>'
+     - FILE-DISJOINT TASKS per phase (each task = ONE worktree). YOU OWN the disjointness guarantee: no two
+       tasks in the SAME phase may OWN the same file (put such work in different phases). One brief per task:
+         & "$Hub\review-coverage.ps1" task add -Phase <phaseId> -Name '<task>' -File task.scratch.md -Track simple|complex
+         & "$Hub\review-coverage.ps1" task target -Task <taskId> -Targets '<owned;owned2>' -Reads '<shared;read-only>'
+3. GATE - move the project to the plan gate and STOP:
+     & "$Hub\review-coverage.ps1" project set -Slug $Slug -Status plan-gate
+     & "$Hub\review-coverage.ps1" progress -Worktree $Folder -Status spec-gate
+   Present your key decisions + the phase/task breakdown as a completion report (format-report.ps1) and WAIT
+   for my approval. Do NOT fire any phase, spawn any task worktree, or write product code.
+
+Begin.
+"@
 }
 
 function Copy-HubExperts {
