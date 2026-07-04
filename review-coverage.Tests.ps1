@@ -1605,3 +1605,23 @@ Describe 'new-project.ps1 preview + guards (read-only)' {
         (& sqlite3 $db "SELECT count(*) FROM project;") | Should -Be '1'
     }
 }
+
+Describe 'new-project.ps1 create-path guards (real, non-dry-run)' {
+    BeforeAll { $script:np = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'new-project.ps1') }
+    It 'refuses a duplicate slug on the real path and mutates nothing (throws before provisioning)' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('neon-snake-game','old');" | Out-Null
+        $before = & sqlite3 $db "SELECT (SELECT count(*) FROM project)||'/'||(SELECT count(*) FROM worktree);"
+        { & $script:np -Name 'Neon Snake game' -NoLaunch -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*already exists*'
+        (& sqlite3 $db "SELECT (SELECT count(*) FROM project)||'/'||(SELECT count(*) FROM worktree);") | Should -Be $before
+    }
+    It 'declares the create + windowed-launch pieces (integration path)' {
+        $src = Get-Content $script:np -Raw
+        $src | Should -Match 'project new -Slug'
+        $src | Should -Match 'New-PlannerSeedPrompt'
+        $src | Should -Match 'register -Worktree \$folder -WType planner -Project'
+        $src | Should -Match 'project set -Slug \$slug -Worktree \$folder'
+        $src | Should -Match 'Start-Process'
+        $src | Should -Match 'claude-launch\.ps1'
+    }
+}
