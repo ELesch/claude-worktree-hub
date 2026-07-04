@@ -1587,9 +1587,26 @@ Describe 'new-project.ps1 preview + guards (read-only)' {
         $out | Should -Match 'dry-run'
         (& sqlite3 $db "SELECT count(*) FROM project;") | Should -Be '0'
     }
-    It '-NewRepo throws a clear Milestone 4 guard (no bootstrapping yet)' {
+    It '-NewRepo -DryRun previews the deployment stand-up (sibling hub) and creates nothing' {
         $db = New-TempDb
-        { & $script:np -Name 'X' -NewRepo 'me/x' -DryRun -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*Milestone 4*'
+        $out = (& $script:np -Name 'Widgets App' -NewRepo 'ELesch/widgets' -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'new-project -NewRepo'
+        $out | Should -Match 'ELesch/widgets'
+        $out | Should -Match 'widgets-hub'
+        $out | Should -Match 'setup-hub\.ps1 -NewRepo'
+        $out | Should -Match 'RepoKind new'
+        $out | Should -Match 'dry-run'
+        (& sqlite3 $db "SELECT count(*) FROM project;") | Should -Be '0'
+    }
+    It '-NewRepo -HubPath overrides the sibling deployment dir in the preview' {
+        $db = New-TempDb
+        $target = Join-Path $TestDrive 'custom-deploy'
+        $out = (& $script:np -Name 'Widgets' -NewRepo 'ELesch/widgets' -HubPath $target -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match ([regex]::Escape($target))
+    }
+    It '-NewRepo validates owner/name (a bad slug throws before any work)' {
+        $db = New-TempDb
+        { & $script:np -Name 'X' -NewRepo 'notaslug' -DryRun -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*owner/name*'
     }
     It '-Slug overrides the derived slug' {
         $db = New-TempDb
@@ -1623,5 +1640,13 @@ Describe 'new-project.ps1 create-path guards (real, non-dry-run)' {
         $src | Should -Match 'project set -Slug \$slug -Worktree \$folder'
         $src | Should -Match 'Start-Process'
         $src | Should -Match 'claude-launch\.ps1'
+    }
+    It '-NewRepo declares the deployment stand-up + inner re-dispatch (integration path)' {
+        $src = Get-Content $script:np -Raw
+        $src | Should -Match 'Resolve-NewRepoSpec'
+        $src | Should -Match 'Invoke-UpdateHub'
+        $src | Should -Match "setup-hub\.ps1'\) -NewRepo"
+        $src | Should -Match "RepoKind = 'new'"
+        $src | Should -Match '@inner'
     }
 }
