@@ -138,8 +138,11 @@ $cmds = Get-PhaseFireCommands -Tasks @($plan.Fireable) -NameMap $nameMap -Projec
 $fired = 0
 foreach ($c in $cmds) {
     Write-Host "`n>>> task t$($c.Task)  $($c.TaskName)  ->  $($c.Name)" -ForegroundColor Cyan
-    $prov = $c.Provision.Clone(); if ($SkipReview) { $prov.SkipReview = $true }
-    & $nw @prov
+    $prov = $c.Provision.Clone(); if ($SkipReview -or $Force) { $prov.SkipReview = $true }
+    # new-worktree.ps1 THROWS on a provisioning failure (stale folder/branch, git fault); catch it so one
+    # bad task is reported + skipped, not fatal to the whole wave (spec 10: "reported and skipped, not rolled back").
+    try { & $nw @prov }
+    catch { Write-Host "  provisioning FAILED for t$($c.Task) (skipping): $($_.Exception.Message)" -ForegroundColor Red; continue }
     if ($LASTEXITCODE) { Write-Host "  provisioning FAILED - skipping t$($c.Task)." -ForegroundColor Red; continue }
     $reg = $c.Register
     & $rc register @reg | Out-Null

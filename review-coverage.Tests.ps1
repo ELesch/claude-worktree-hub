@@ -1491,9 +1491,13 @@ Describe 'fire-phase fire guards' {
         (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
         (& sqlite3 $db "SELECT status FROM phase WHERE position=1;") | Should -Be 'gated'
     }
-    It 'refuses -Fire without -Yes in a non-interactive session' {
+    It 'without -Yes, -Fire provisions nothing and leaves the phase gated (unconfirmed fire refused in any host mode)' {
         $db = New-TempDb; SeedFireG $db
-        { & $script:fp -Project 'neon' -Fire -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*non-interactive*'
+        # Host-agnostic: under -NonInteractive Read-Host throws (-> the non-interactive guard); interactively it
+        # returns '' (-> graceful abort). Either way the invariant holds: nothing provisioned, phase untouched.
+        try { & $script:fp -Project 'neon' -Fire -DbPath $db 6>$null } catch {}
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+        (& sqlite3 $db "SELECT status FROM phase WHERE position=1;") | Should -Be 'gated'
     }
     It 'with a collision and no -Force: throws and provisions nothing' {
         $db = New-TempDb; SeedFireG $db
