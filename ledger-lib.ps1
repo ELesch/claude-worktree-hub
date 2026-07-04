@@ -211,6 +211,36 @@ function Get-BatchFirePlan {
     @($out)
 }
 
+# Read-only: the full nested project -> phases -> tasks -> targets shape (no launching, no GitHub). Returns
+# $null if no such slug. The one project read engine — backs Get-PhaseFirePlan, and (later) the explorer +
+# rollups. Short free-text fields are pipe-joined (| -> / , the existing convention); spec/plan are read raw.
+function Get-ProjectPlan([string]$Db, [string]$Slug) {
+    $s = q $Slug
+    $row = (& sqlite3 -separator '|' $Db "SELECT id, slug, replace(name,'|','/'), replace(COALESCE(intent,''),'|','/'), status, repo_kind, replace(COALESCE(synopsis,''),'|','/'), COALESCE(planner_worktree,'') FROM project WHERE slug='$s';")
+    if (-not $row) { return $null }
+    $f = $row -split '\|', 8
+    $projId = [int]$f[0]
+    $spec = (& sqlite3 $Db "SELECT COALESCE(spec,'') FROM project WHERE id=$projId;") -join "`n"
+    $plan = (& sqlite3 $Db "SELECT COALESCE(plan,'') FROM project WHERE id=$projId;") -join "`n"
+    $phases = [System.Collections.Generic.List[object]]::new()
+    foreach ($pr in @(& sqlite3 -separator '|' $Db "SELECT id, position, replace(name,'|','/'), replace(COALESCE(goal,''),'|','/'), status, replace(COALESCE(gate_note,''),'|','/') FROM phase WHERE project_id=$projId ORDER BY position;")) {
+        if (-not $pr) { continue }
+        $pf = $pr -split '\|', 6
+        $phaseId = [int]$pf[0]
+        $tasks = [System.Collections.Generic.List[object]]::new()
+        foreach ($tr in @(& sqlite3 -separator '|' $Db "SELECT id, replace(name,'|','/'), track, status, COALESCE(worktree,''), COALESCE(branch,''), COALESCE(pr,'') FROM task WHERE phase_id=$phaseId ORDER BY id;")) {
+            if (-not $tr) { continue }
+            $tf = $tr -split '\|', 7
+            $taskId = [int]$tf[0]
+            $owns  = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
+            $reads = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
+            $tasks.Add([pscustomobject]@{ Id = $taskId; Name = $tf[1]; Track = $tf[2]; Status = $tf[3]; Worktree = $tf[4]; Branch = $tf[5]; Pr = $tf[6]; Owns = $owns; Reads = $reads })
+        }
+        $phases.Add([pscustomobject]@{ Id = $phaseId; Position = [int]$pf[1]; Name = $pf[2]; Goal = $pf[3]; Status = $pf[4]; GateNote = $pf[5]; Tasks = @($tasks) })
+    }
+    [pscustomobject]@{ Id = $projId; Slug = $f[1]; Name = $f[2]; Intent = $f[3]; Status = $f[4]; RepoKind = $f[5]; Synopsis = $f[6]; PlannerWorktree = $f[7]; Spec = $spec; Plan = $plan; Phases = @($phases) }
+}
+
 # Read-only: synthesize the hub's VALUE/impact from the ledger — what it SHIPPED, the quality it CAUGHT,
 # the work it AVOIDED, the PARALLELISM it gained, and coverage. Returns a flat pscustomobject; rendered by
 # 'review-coverage.ps1 impact' and reused by hub-digest.ps1. Every field is a plain count (0 when empty).

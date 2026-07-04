@@ -1136,3 +1136,37 @@ Describe 'help lists the project lane' {
         $out | Should -Match 'task add'
     }
 }
+
+Describe 'ledger-lib Get-ProjectPlan' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'returns the nested project -> phases -> tasks -> targets shape' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status,synopsis) VALUES('neon','Neon Snake','approved','a game');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated'),(1,2,'Play','pending');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,track,status) VALUES(1,1,'toolchain','simple','planned'),(1,1,'render loop','complex','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns'),(2,'src/render.ts','owns'),(2,'index.html','reads');" | Out-Null
+        $p = Get-ProjectPlan $db 'neon'
+        $p.Name | Should -Be 'Neon Snake'
+        $p.Status | Should -Be 'approved'
+        $p.Synopsis | Should -Be 'a game'
+        @($p.Phases).Count | Should -Be 2
+        $p.Phases[0].Name | Should -Be 'Scaffold'
+        @($p.Phases[0].Tasks).Count | Should -Be 2
+        $p.Phases[0].Tasks[1].Name | Should -Be 'render loop'
+        ($p.Phases[0].Tasks[1].Owns -join ',') | Should -Be 'src/render.ts'
+        ($p.Phases[0].Tasks[1].Reads -join ',') | Should -Be 'index.html'
+        @($p.Phases[1].Tasks).Count | Should -Be 0
+    }
+    It 'reads spec and plan safely even when they contain pipe characters (markdown tables)' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','planning');" | Out-Null
+        & sqlite3 $db "UPDATE project SET spec='| col | col |', plan='phase 1' WHERE slug='p1';" | Out-Null
+        $p = Get-ProjectPlan $db 'p1'
+        $p.Spec | Should -Match '\| col \| col \|'
+        $p.Plan | Should -Be 'phase 1'
+    }
+    It 'returns $null for an unknown slug' {
+        $db = New-TempDb
+        (Get-ProjectPlan $db 'ghost') | Should -Be $null
+    }
+}
