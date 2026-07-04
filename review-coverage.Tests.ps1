@@ -1535,3 +1535,34 @@ Describe 'New-TaskSeedPrompt (project task-solver prompt, in hub-lib)' {
         (New-TaskSeedPrompt $cmd $proj 1 'me/p' 'C:\hub' 'main') | Should -Match 'see TASK.md'
     }
 }
+
+Describe 'New-PlannerSeedPrompt (gated planner prompt, in hub-lib)' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'renders identity, the necessity gate, ledger-staging commands (real M1 verbs), and the gate stop' {
+        $p = New-PlannerSeedPrompt -Name 'Neon Snake game' -Slug 'neon-snake' -ProjectId '4' `
+            -Folder 'planner-neon-snake' -Branch 'plan/neon-snake' -Repo 'me/neon' -Hub 'C:\hub'
+        $p | Should -Match '@WORKTREE.md'
+        $p | Should -Match 'PLANNER for project "Neon Snake game"'
+        $p | Should -Match 'slug neon-snake'
+        $p | Should -Match 'project id 4'
+        $p | Should -Match 'hub-principal'          # default necessity persona
+        $p | Should -Match 'project set-spec -Slug neon-snake -File'
+        $p | Should -Match 'project set-plan -Slug neon-snake -File'
+        $p | Should -Match 'phase add -Slug neon-snake -Position'
+        $p | Should -Match 'task add -Phase'
+        $p | Should -Match 'task target -Task .* -Targets'
+        $p | Should -Match '-Status plan-gate'
+        $p | Should -Match 'progress -Worktree planner-neon-snake -Status spec-gate'
+        $p | Should -Match 'Begin\.'
+    }
+    It 'prepends the preamble when given and omits it when empty' {
+        $withPre = New-PlannerSeedPrompt -Name 'P' -Slug 'p' -Folder 'planner-p' -Branch 'plan/p' -Hub 'C:\hub' -Preamble '/superpowers:using-superpowers'
+        $withPre | Should -Match '/superpowers:using-superpowers'
+        $noPre = New-PlannerSeedPrompt -Name 'P' -Slug 'p' -Folder 'planner-p' -Branch 'plan/p' -Hub 'C:\hub' -Preamble ''
+        ($noPre -split "`n")[0].Trim() | Should -Be '@WORKTREE.md'
+    }
+    It 'accepts a custom persona' {
+        $p = New-PlannerSeedPrompt -Name 'P' -Slug 'p' -Folder 'planner-p' -Branch 'plan/p' -Hub 'C:\hub' -Persona 'hub-architect'
+        $p | Should -Match 'hub-architect'
+    }
+}
