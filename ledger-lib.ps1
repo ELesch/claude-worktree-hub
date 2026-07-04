@@ -263,6 +263,63 @@ FROM task t JOIN phase ph ON ph.id=t.phase_id JOIN project p ON p.id=t.project_i
     }
 }
 
+# Read-only: for a project's target phase, its fireable tasks (status planned|approved after -Only/-Exclude),
+# the advisory intra-phase owns-path collisions, and the hard gate decision. NO worktree naming (the driver
+# owns that, via hub-lib Get-TaskName). $Position 0 = the current gated phase. Returns $null if no such project.
+function Get-PhaseFirePlan([string]$Db, [string]$Slug, [int]$Position, [int[]]$Only, [int[]]$Exclude) {
+    $proj = Get-ProjectPlan $Db $Slug
+    if (-not $proj) { return $null }
+    $only = @($Only | Where-Object { $_ -gt 0 })
+    $excl = @($Exclude | Where-Object { $_ -gt 0 })
+
+    # target phase: explicit position, else the lowest-position 'gated' phase
+    $phase = if ($Position -gt 0) { @($proj.Phases | Where-Object { $_.Position -eq $Position })[0] }
+    else { @($proj.Phases | Where-Object { $_.Status -eq 'gated' } | Sort-Object Position)[0] }
+
+    $fireable = [System.Collections.Generic.List[object]]::new()
+    $skipped = @(); $collisions = @()
+    if ($phase) {
+        foreach ($t in @($phase.Tasks)) {
+            $drop = $null
+            if ($t.Status -notin @('planned', 'approved')) { $drop = "status=$($t.Status)" }
+            elseif ($only.Count -and ($only -notcontains $t.Id)) { $drop = 'not in -Only' }
+            elseif ($excl.Count -and ($excl -contains $t.Id)) { $drop = 'excluded' }
+            if ($drop) { $skipped += [pscustomobject]@{ Task = $t.Id; Name = $t.Name; Reason = $drop }; continue }
+            $fireable.Add($t)
+        }
+        # advisory: two FIREABLE tasks that OWN the same path (the planner's disjointness guarantee, checked)
+        $byPath = @{}
+        foreach ($t in $fireable) {
+            foreach ($p in @($t.Owns)) {
+                if (-not $byPath.ContainsKey($p)) { $byPath[$p] = [System.Collections.Generic.List[int]]::new() }
+                [void]$byPath[$p].Add([int]$t.Id)
+            }
+        }
+        foreach ($p in ($byPath.Keys | Sort-Object)) {
+            if ($byPath[$p].Count -gt 1) { $collisions += [pscustomobject]@{ Path = $p; Tasks = @($byPath[$p]) } }
+        }
+    }
+
+    # gate: project approved/in-progress + target phase gated + every prior phase merged/done/skipped
+    $reasons = @()
+    $projOk = $proj.Status -in @('approved', 'in-progress')
+    if (-not $projOk) { $reasons += "project status=$($proj.Status) (need approved)" }
+    if (-not $phase) { $reasons += 'no gated/target phase' }
+    elseif ($phase.Status -ne 'gated') { $reasons += "phase $($phase.Position) status=$($phase.Status) (need gated)" }
+    $phaseOk = [bool]($phase -and $phase.Status -eq 'gated')
+    $priorsOk = $true
+    if ($phase) {
+        foreach ($ph in @($proj.Phases)) {
+            if ($ph.Position -lt $phase.Position -and $ph.Status -notin @('merged', 'done', 'skipped')) {
+                $priorsOk = $false; $reasons += "phase $($ph.Position) not merged (status=$($ph.Status))"
+            }
+        }
+    }
+    $gate = [pscustomobject]@{ ProjectApproved = $projOk; PhaseGated = $phaseOk; PriorsMerged = $priorsOk; Ok = ($projOk -and $phaseOk -and $priorsOk); Reasons = @($reasons) }
+
+    [pscustomobject]@{ Project = $proj; Phase = $phase; Fireable = @($fireable); Skipped = @($skipped); Collisions = @($collisions); Gate = $gate }
+}
+
 # Read-only: synthesize the hub's VALUE/impact from the ledger — what it SHIPPED, the quality it CAUGHT,
 # the work it AVOIDED, the PARALLELISM it gained, and coverage. Returns a flat pscustomobject; rendered by
 # 'review-coverage.ps1 impact' and reused by hub-digest.ps1. Every field is a plain count (0 when empty).

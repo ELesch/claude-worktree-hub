@@ -1198,3 +1198,85 @@ Describe 'ledger-lib Get-TaskDetail' {
         (Get-TaskDetail $db 99) | Should -Be $null
     }
 }
+
+Describe 'ledger-lib Get-PhaseFirePlan' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'ledger-lib.ps1')
+        # An approved project, phase 1 gated with two file-disjoint planned tasks (t1 owns a.ts, t2 owns b.ts).
+        function SeedProject($db, $projStatus = 'approved', $ph1Status = 'gated') {
+            & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon','$projStatus');" | Out-Null
+            & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','$ph1Status'),(1,2,'Play','pending');" | Out-Null
+            & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'a-task','planned'),(1,1,'b-task','planned');" | Out-Null
+            & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/a.ts','owns'),(2,'src/b.ts','owns');" | Out-Null
+        }
+    }
+    It 'resolves the current gated phase by default and lists its fireable tasks' {
+        $db = New-TempDb; SeedProject $db
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        $fp.Phase.Position | Should -Be 1
+        @($fp.Fireable).Count | Should -Be 2
+        ($fp.Fireable.Id | Sort-Object) -join ',' | Should -Be '1,2'
+        $fp.Gate.Ok | Should -BeTrue
+    }
+    It 'includes only planned/approved tasks; skips others with a reason' {
+        $db = New-TempDb; SeedProject $db
+        & sqlite3 $db "UPDATE task SET status='merged' WHERE id=2;" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        @($fp.Fireable).Count | Should -Be 1
+        $fp.Fireable[0].Id | Should -Be 1
+        @($fp.Skipped).Count | Should -Be 1
+        $fp.Skipped[0].Task | Should -Be 2
+        $fp.Skipped[0].Reason | Should -Match 'merged'
+    }
+    It '-Only and -Exclude filter the fireable set' {
+        $db = New-TempDb; SeedProject $db
+        (Get-PhaseFirePlan $db 'neon' 0 @(1) @()).Fireable.Id | Should -Be 1
+        (Get-PhaseFirePlan $db 'neon' 0 @() @(1)).Fireable.Id | Should -Be 2
+    }
+    It 'accepts an explicit -Position' {
+        $db = New-TempDb; SeedProject $db
+        $fp = Get-PhaseFirePlan $db 'neon' 2 @() @()
+        $fp.Phase.Position | Should -Be 2
+        @($fp.Fireable).Count | Should -Be 0
+    }
+    It 'flags an intra-phase owned-path collision (two fireable tasks own the same file)' {
+        $db = New-TempDb; SeedProject $db
+        & sqlite3 $db "UPDATE task_target SET path='src/shared.ts' WHERE task_id IN (1,2);" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 1
+        $fp.Collisions[0].Path | Should -Be 'src/shared.ts'
+        ($fp.Collisions[0].Tasks | Sort-Object) -join ',' | Should -Be '1,2'
+    }
+    It 'a reads-only overlap is NOT a collision' {
+        $db = New-TempDb; SeedProject $db
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'index.html','reads'),(2,'index.html','reads');" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 0
+    }
+    It 'gate is not Ok when the project is not approved' {
+        $db = New-TempDb; SeedProject $db 'plan-gate'
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        $fp.Gate.Ok | Should -BeFalse
+        $fp.Gate.ProjectApproved | Should -BeFalse
+        ($fp.Gate.Reasons -join ' ') | Should -Match 'project status'
+    }
+    It 'gate is Ok for phase 2 once phase 1 is merged and the project is in-progress' {
+        $db = New-TempDb; SeedProject $db 'in-progress' 'merged'
+        & sqlite3 $db "UPDATE phase SET status='gated' WHERE position=2;" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        $fp.Phase.Position | Should -Be 2
+        $fp.Gate.Ok | Should -BeTrue
+        $fp.Gate.PriorsMerged | Should -BeTrue
+    }
+    It 'gate.PriorsMerged is false when an earlier phase has not merged' {
+        $db = New-TempDb; SeedProject $db 'in-progress' 'active'
+        & sqlite3 $db "UPDATE phase SET status='gated' WHERE position=2;" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 2 @() @()
+        $fp.Gate.PriorsMerged | Should -BeFalse
+        $fp.Gate.Ok | Should -BeFalse
+    }
+    It 'returns $null for an unknown project' {
+        $db = New-TempDb
+        (Get-PhaseFirePlan $db 'ghost' 0 @() @()) | Should -Be $null
+    }
+}
