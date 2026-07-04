@@ -1304,3 +1304,57 @@ Describe 'ledger-lib Get-PhaseFireCommands' {
         ($c[1].Owns -join ',') | Should -Be 'src/render.ts'
     }
 }
+
+Describe 'ledger-lib M2 review hardening' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'Get-ProjectPlan: a newline in a short field does not misalign the row (status stays correct)' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status,synopsis,planner_worktree) VALUES('p1','line1'||char(10)||'line2','approved','syn'||char(10)||'two','pw-123');" | Out-Null
+        $p = Get-ProjectPlan $db 'p1'
+        $p.Status | Should -Be 'approved'
+        $p.RepoKind | Should -Be 'existing'
+        $p.PlannerWorktree | Should -Be 'pw-123'
+    }
+    It 'Get-ProjectPlan: a newline in a phase goal / task name does not shift the phase or task fields' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,goal,status) VALUES(1,1,'A','line1'||char(10)||'line2','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'na'||char(10)||'me','planned');" | Out-Null
+        $p = Get-ProjectPlan $db 'p1'
+        $p.Phases[0].Status | Should -Be 'gated'
+        $p.Phases[0].Tasks[0].Status | Should -Be 'planned'
+    }
+    It 'Get-TaskDetail: a newline in the task name does not crash or shift the phase/project fields' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'na'||char(10)||'me','planned');" | Out-Null
+        $d = Get-TaskDetail $db 1
+        $d.PhasePosition | Should -Be 1
+        $d.PhaseStatus | Should -Be 'gated'
+        $d.ProjectStatus | Should -Be 'approved'
+    }
+    It 'Get-PhaseFirePlan: a task owning the same path twice is NOT a self-collision' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'solo','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/a.ts','owns'),(1,'src/a.ts','owns');" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'p1' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 0
+    }
+    It 'Get-PhaseFirePlan: a real 2-task collision reports distinct ids even when one task has a duplicate owns row' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t1','planned'),(1,1,'t2','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/x.ts','owns'),(1,'src/x.ts','owns'),(2,'src/x.ts','owns');" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'p1' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 1
+        ($fp.Collisions[0].Tasks | Sort-Object) -join ',' | Should -Be '1,2'
+    }
+    It 'Get-PhaseFireCommands: a task id missing from the name map throws (no null-identity provision)' {
+        $tasks = @([pscustomobject]@{ Id = 1; Name = 't'; Owns = @('a.ts') })
+        { Get-PhaseFireCommands -Tasks $tasks -NameMap @{ 99 = @{ Name = 'x'; Branch = 'y' } } -ProjectId 1 } | Should -Throw
+    }
+}
