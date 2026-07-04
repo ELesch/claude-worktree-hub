@@ -307,6 +307,10 @@ CREATE INDEX IF NOT EXISTS ix_task_target_task ON task_target(task_id);
             "  Expert overrides|$($m.ConsultsOverridden) of $($m.ConsultsTotal) consult(s)   (the signal for tuning advisors)"
             'PARALLELISM|'
             "  Peak wave width|$($m.PeakWave)-wide   ($($m.ParallelSessions) session(s) fired in batches, not one-at-a-time)"
+            'PROJECTS (multi-phase initiatives)|'
+            "  Projects shipped|$($m.ProjectsDone) of $($m.ProjectsTotal)   (each: a planner-gated plan -> phased task waves)"
+            "  Phases landed|$($m.PhasesMerged) of $($m.PhasesTotal)"
+            "  Tasks merged|$($m.TasksMerged) of $($m.TasksTotal)"
             'COVERAGE|'
             "  Surfaces reviewed|$($m.TopicsReviewed) of $($m.TopicsTotal)  ($($m.CoveragePct)%)"
         )

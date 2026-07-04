@@ -1694,3 +1694,31 @@ Describe 'Get-ImpactMetrics project/phase/task counts' {
         $m.TasksTotal    | Should -Be 0
     }
 }
+
+Describe 'impact + digest render project counts' {
+    BeforeAll { $script:dig = $PSCommandPath.Replace('review-coverage.Tests.ps1','hub-digest.ps1') }
+    It 'impact shows a PROJECTS band with phases-landed / tasks-merged rows' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t','merged');" | Out-Null
+        $out = (& $script:rc impact -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'PROJECTS'
+        $out | Should -Match 'Phases landed'
+        $out | Should -Match 'Tasks merged'
+    }
+    It 'the markdown digest gains a Projects line when a project exists' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t','merged');" | Out-Null
+        $out = (& $script:dig -Database $db -Repo 'acme/widgets' -Markdown) -join "`n"
+        $out | Should -Match 'Projects: \*\*1\*\* total'
+        $out | Should -Match 'phases landed'
+    }
+    It 'the markdown digest omits the Projects line when there are no projects' {
+        $db = New-TempDb
+        $out = (& $script:dig -Database $db -Repo 'acme/widgets' -Markdown) -join "`n"
+        $out | Should -Not -Match 'Projects: \*\*'
+    }
+}
