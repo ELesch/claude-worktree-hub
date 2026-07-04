@@ -1467,3 +1467,39 @@ Describe 'fire-phase preview (read-only)' {
         { & $script:fp -Project 'ghost' -DbPath $db 6>$null } | Should -Throw
     }
 }
+
+Describe 'fire-phase fire guards' {
+    BeforeAll {
+        $script:fp = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'fire-phase.ps1')
+        function SeedFireG($db, $projStatus = 'approved', $ph1 = 'gated') {
+            & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon Snake','$projStatus');" | Out-Null
+            & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','$ph1');" | Out-Null
+            & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'toolchain','planned');" | Out-Null
+            & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns');" | Out-Null
+        }
+    }
+    It 'with -Yes on a phase with no fireable tasks: throws and provisions nothing' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        { & $script:fp -Project 'neon' -Fire -Yes -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*nothing to fire*'
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+    }
+    It 'with -Yes when the project is not approved: throws at the gate and provisions nothing' {
+        $db = New-TempDb; SeedFireG $db 'plan-gate'
+        { & $script:fp -Project 'neon' -Fire -Yes -DbPath $db 6>$null } | Should -Throw
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+        (& sqlite3 $db "SELECT status FROM phase WHERE position=1;") | Should -Be 'gated'
+    }
+    It 'refuses -Fire without -Yes in a non-interactive session' {
+        $db = New-TempDb; SeedFireG $db
+        { & $script:fp -Project 'neon' -Fire -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*non-interactive*'
+    }
+    It 'with a collision and no -Force: throws and provisions nothing' {
+        $db = New-TempDb; SeedFireG $db
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'other','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(2,'package.json','owns');" | Out-Null
+        { & $script:fp -Project 'neon' -Fire -Yes -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*collision*'
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+    }
+}
