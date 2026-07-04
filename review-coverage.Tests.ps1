@@ -1722,3 +1722,21 @@ Describe 'impact + digest render project counts' {
         $out | Should -Not -Match 'Projects: \*\*'
     }
 }
+
+Describe 'ledger-to-html project section' {
+    BeforeAll { $script:l2h = $PSCommandPath.Replace('review-coverage.Tests.ps1','ledger-to-html.ps1') }
+    It 'embeds an open-projects dataset, declares the worktrees project column, and links a worktree to its project slug' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO worktree(name,wtype,status,project) VALUES('planner-neon','planner','working',1);" | Out-Null
+        $html = Join-Path $TestDrive 'proj-dash.html'
+        & $script:l2h -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
+        $txt = Get-Content $html -Raw
+        $txt | Should -Match '"projects"\s*:'
+        $txt | Should -Match 'Neon Snake'
+        $txt | Should -Match "\{k:'project'"
+        $txt | Should -Match '"project"\s*:\s*"neon"'
+    }
+}

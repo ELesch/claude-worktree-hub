@@ -119,6 +119,16 @@ FROM consult
 ORDER BY id DESC;
 "@
 
+$qProjects = Get-Json @"
+SELECT p.slug, COALESCE(p.name,'') AS name, p.status, COALESCE(p.synopsis,'') AS synopsis,
+  COALESCE(p.repo_kind,'') AS repo_kind,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=p.id AND ph.status IN ('merged','done'))||'/'||(SELECT count(*) FROM phase ph WHERE ph.project_id=p.id) AS phases,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id AND t.status='merged')||'/'||(SELECT count(*) FROM task t WHERE t.project_id=p.id) AS tasks,
+  COALESCE(planner_worktree,'') AS planner,
+  substr(COALESCE(updated_at,''),1,10) AS updated
+FROM project p WHERE p.status NOT IN ('done','aborted') ORDER BY p.id DESC;
+"@
+
 $qWorktrees = Get-Json @"
 SELECT name, wtype AS type,
   CASE WHEN (SELECT count(*) FROM worktree_issue wi WHERE wi.worktree=worktree.name) > 1
@@ -129,7 +139,9 @@ SELECT name, wtype AS type,
   (SELECT count(DISTINCT t.path) FROM issue_target t WHERE t.ownership='owns' AND t.issue_number IN (
      SELECT worktree.issue UNION SELECT wi.issue_number FROM worktree_issue wi WHERE wi.worktree=worktree.name)) AS owns,
   (SELECT count(*) FROM recommendation r WHERE r.worktree=worktree.name AND r.status='proposed') AS recs,
-  COALESCE(branch,'') AS branch, COALESCE(batch,'') AS batch, COALESCE(note,'') AS note
+  COALESCE(branch,'') AS branch, COALESCE(batch,'') AS batch,
+  COALESCE((SELECT slug FROM project WHERE id=worktree.project),'') AS project,
+  COALESCE(note,'') AS note
 FROM worktree
 WHERE status!='retired'
 ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'failed' THEN 1 WHEN 'spec-gate' THEN 2 WHEN 'working' THEN 3
@@ -139,6 +151,7 @@ ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'failed' THEN 1 WHEN 'spec-gate'
 
 # --- assemble the embedded data object ------------------------------------------------
 $dataJson = "{`n" + (@(
+        '"projects": ' + $qProjects
         '"issues": ' + $qIssues
         '"findings": ' + $qFindings
         '"recommendations": ' + $qRecs
@@ -247,6 +260,16 @@ const prUrl    = n => `https://github.com/${REPO}/pull/${n}`;
 const SEV_RANK = { critical:0, high:1, medium:2, low:3 };
 
 const SECTIONS = [
+  { id:'projects', title:'Open projects', desc:'multi-phase initiatives (status ≠ done/aborted)', rows:DATA.projects, cols:[
+    {k:'slug',label:'Project',type:'title'},
+    {k:'name',label:'Name'},
+    {k:'status',label:'Status',type:'status'},
+    {k:'phases',label:'Phases ✓/total'},
+    {k:'tasks',label:'Tasks ✓/total'},
+    {k:'planner',label:'Planner'},
+    {k:'synopsis',label:'Synopsis',type:'long'},
+    {k:'updated',label:'Updated'},
+  ]},
   { id:'issues', title:'Issues', desc:'review_status ≠ closed', rows:DATA.issues, cols:[
     {k:'num',label:'#',type:'issuelink'},
     {k:'origin',label:'Origin',type:'origin'},
@@ -312,6 +335,7 @@ const SECTIONS = [
     {k:'recs',label:'Recs',type:'num'},
     {k:'branch',label:'Branch'},
     {k:'batch',label:'Batch'},
+    {k:'project',label:'Project'},
     {k:'note',label:'Note',type:'long'},
   ]},
 ];
@@ -435,9 +459,9 @@ if ($outDir -and -not (Test-Path $outDir)) { New-Item -ItemType Directory -Force
 
 # quick counts for the console summary
 function Count-Rows([string]$json) { if ($json -eq '[]') { 0 } else { @($json | ConvertFrom-Json).Count } }
-$ci = Count-Rows $qIssues; $cf = Count-Rows $qFindings; $cr = Count-Rows $qRecs; $ch = Count-Rows $qHubFindings; $cc = Count-Rows $qConsults; $cw = Count-Rows $qWorktrees
+$ci = Count-Rows $qIssues; $cf = Count-Rows $qFindings; $cr = Count-Rows $qRecs; $ch = Count-Rows $qHubFindings; $cc = Count-Rows $qConsults; $cw = Count-Rows $qWorktrees; $cp = Count-Rows $qProjects
 Write-Host ("wrote {0}" -f $Out) -ForegroundColor Green
-Write-Host ("  issues {0} · findings {1} · recommendations {2} · hub-findings {3} · consults {4} · worktrees {5}" -f $ci, $cf, $cr, $ch, $cc, $cw) -ForegroundColor DarkGray
+Write-Host ("  projects {6} · issues {0} · findings {1} · recommendations {2} · hub-findings {3} · consults {4} · worktrees {5}" -f $ci, $cf, $cr, $ch, $cc, $cw, $cp) -ForegroundColor DarkGray
 
 # --- open in Chrome -------------------------------------------------------------------
 if ($NoOpen) { return }
