@@ -28,12 +28,14 @@ param(
     [switch]$Install,                   # run the configured install command in the new worktree
     [switch]$NoEnv,                     # skip copying .env* from the base worktree
     [switch]$NoIssueBundle,             # skip fetching issue resources even for an issue worktree
-    [switch]$SkipReview                 # bypass the ledger review gate (emergencies only)
+    [switch]$SkipReview,                # bypass the ledger review gate (emergencies only)
+    [int]$Task = 0                      # project task id -> provisions a task worktree (TASK.md + ledger gate/stamp)
 )
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'hub-config.ps1')   # sets $Hub + $HubConfig
 . (Join-Path $Hub 'hub-lib.ps1')
+. (Join-Path $Hub 'ledger-lib.ps1')   # Get-TaskDetail (project-task provisioning)
 if (-not $Repo) { $Repo = $HubConfig.repo }
 if (-not $BaseBranch) { $BaseBranch = $HubConfig.defaultBranch }
 
@@ -70,7 +72,36 @@ if ($Issue -gt 0 -and -not $Name) {
     Write-Host "==> Issue #$Issue -> worktree '$Name'" -ForegroundColor Cyan
 }
 
-if (-not $Name) { throw "Provide -Name <folder> or -Issue <number>." }
+# --- project-task mode: resolve the task from the ledger, derive the name, gate on project+phase state ---
+$isTask = $Task -gt 0
+if ($isTask -and ($Issue -gt 0 -or $isGrouped)) { throw "Pass either -Task (project task) or -Issue/-Issues, not both." }
+$taskDetail = $null
+if ($isTask) {
+    $covDb = Join-Path $Hub '.review\coverage.db'
+    if (-not (Test-Path $covDb)) { throw "Ledger DB not found: $covDb  (run .\review-coverage.ps1 init first)." }
+    $taskDetail = Get-TaskDetail $covDb $Task
+    if (-not $taskDetail) { throw "No task #$Task in the ledger. Inspect with: .\review-coverage.ps1 project show -Slug <project>" }
+    if (-not $Name) {
+        $Name = Get-TaskName -Id $Task -Name $taskDetail.Name
+        Write-Host "==> Task #$Task -> worktree '$Name'" -ForegroundColor Cyan
+    }
+    if (-not $SkipReview) {
+        $projOk = $taskDetail.ProjectStatus -in @('approved', 'in-progress')
+        $phaseOk = $taskDetail.PhaseStatus -in @('gated', 'active')
+        if (-not ($projOk -and $phaseOk)) {
+            throw @"
+Task #$Task is not fireable: project '$($taskDetail.ProjectSlug)' is '$($taskDetail.ProjectStatus)', phase $($taskDetail.PhasePosition) is '$($taskDetail.PhaseStatus)'.
+A task worktree needs the project approved/in-progress AND its phase gated/active. From the hub root:
+    .\review-coverage.ps1 project show -Slug $($taskDetail.ProjectSlug)
+    .\review-coverage.ps1 project approve -Slug $($taskDetail.ProjectSlug)   # if it is at plan-gate
+    .\fire-phase.ps1 -Project $($taskDetail.ProjectSlug)                      # the normal fire path
+...or pass -SkipReview to bypass the gate (emergencies only).
+"@
+        }
+    }
+}
+
+if (-not $Name) { throw "Provide -Name <folder>, -Issue <number>, or -Task <id>." }
 $WtPath = Join-Path $Hub $Name
 if (Test-Path $WtPath) { throw "Folder '$WtPath' already exists. Pick another -Name or remove it first." }
 
@@ -139,7 +170,7 @@ if ($Existing) {
     if ($hasRemote) { & git -C $WtPath branch --set-upstream-to="origin/$br" $br 2>$null | Out-Null }
 }
 else {
-    $br = if ($Branch) { $Branch } elseif ($Issue -gt 0 -or $isGrouped) { "fix/$Name" } else { "feature/$([regex]::Replace($Name, '^agent-', ''))" }
+    $br = if ($Branch) { $Branch } elseif ($Issue -gt 0 -or $isGrouped) { "fix/$Name" } elseif ($isTask) { "feat/$Name" } else { "feature/$([regex]::Replace($Name, '^agent-', ''))" }
     if (Test-Ref "refs/heads/$br") { throw "Branch '$br' already exists. Use -Existing to check it out, or pass a different -Branch." }
     $base = if (Test-Ref "refs/remotes/origin/$BaseBranch") { "origin/$BaseBranch" } elseif (Test-Ref "refs/heads/$BaseBranch") { $BaseBranch } else { throw "Base branch '$BaseBranch' not found." }
     Write-Host "==> Creating new branch '$br' from '$base' in '$Name'..." -ForegroundColor Cyan
@@ -218,6 +249,13 @@ else { Write-Host "==> WARNING: hub WORKTREE.md not found - worktree has no stan
 #     plan never collides at the repo root when it merges (the gate review happens live in the window) ---
 Add-HubExclude -CommonGitDir (Join-Path $Hub '.bare') -Patterns @('/SPEC.md', '/PLAN.md')
 
+# --- task brief: write TASK.md from the ledger (git-excluded; force-included via @TASK.md) ---
+if ($isTask -and $taskDetail) {
+    Save-TaskBundle -Dest $WtPath -Detail $taskDetail | Out-Null
+    Add-HubExclude -CommonGitDir (Join-Path $Hub '.bare') -Patterns @('/TASK.md')
+    Write-Host "==> TASK.md written (git-excluded; @-mention it in the seed prompt)" -ForegroundColor Green
+}
+
 # --- expert advisors: copy the hub-* consultant agents into the worktree (git-excluded; consulted in-session) ---
 $expertCount = Copy-HubExperts -Hub $Hub -WtPath $WtPath
 if ($expertCount -gt 0) {
@@ -248,6 +286,13 @@ if ($Install) {
     else { Write-Host "==> '$pm' not found on PATH; skipping install. Run '$($HubConfig.installCmd)' inside '$Name' manually." -ForegroundColor Yellow }
 }
 
+# --- ledger: mark the task in-progress and record its worktree/branch ---
+if ($isTask) {
+    $rc = Join-Path $Hub 'review-coverage.ps1'
+    & $rc task set -Id $Task -Status in-progress -Worktree $Name -Branch $br | Out-Null
+    Write-Host "==> ledger: task #$Task -> in-progress (worktree $Name)" -ForegroundColor Green
+}
+
 Write-Host ""
 Write-Host "Worktree ready: $WtPath  (branch: $br)" -ForegroundColor Green
 if ($Issue -gt 0 -and -not $NoIssueBundle) {
@@ -261,5 +306,9 @@ if ($isGrouped) {
     Write-Host "Grouped wave members: $($grouped -join ', ')  (briefs: ISSUE-<n>.md + ISSUES.md)" -ForegroundColor Green
     Write-Host "Register on the monitor:" -ForegroundColor Green
     Write-Host "    & `"$Hub\review-coverage.ps1`" register -Worktree $Name -WType solver -Issues $($grouped -join ',') -Branch $br" -ForegroundColor Green
+}
+if ($isTask -and $taskDetail) {
+    Write-Host "Register on the monitor:" -ForegroundColor Green
+    Write-Host "    & `"$Hub\review-coverage.ps1`" register -Worktree $Name -WType solver -Project $($taskDetail.ProjectId) -Branch $br" -ForegroundColor Green
 }
 Write-Host "Remember to add a row to the Worktree registry in CLAUDE.md." -ForegroundColor DarkGray

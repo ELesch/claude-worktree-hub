@@ -1136,3 +1136,374 @@ Describe 'help lists the project lane' {
         $out | Should -Match 'task add'
     }
 }
+
+Describe 'ledger-lib Get-ProjectPlan' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'returns the nested project -> phases -> tasks -> targets shape' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status,synopsis) VALUES('neon','Neon Snake','approved','a game');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated'),(1,2,'Play','pending');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,track,status) VALUES(1,1,'toolchain','simple','planned'),(1,1,'render loop','complex','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns'),(2,'src/render.ts','owns'),(2,'index.html','reads');" | Out-Null
+        $p = Get-ProjectPlan $db 'neon'
+        $p.Name | Should -Be 'Neon Snake'
+        $p.Status | Should -Be 'approved'
+        $p.Synopsis | Should -Be 'a game'
+        @($p.Phases).Count | Should -Be 2
+        $p.Phases[0].Name | Should -Be 'Scaffold'
+        @($p.Phases[0].Tasks).Count | Should -Be 2
+        $p.Phases[0].Tasks[1].Name | Should -Be 'render loop'
+        ($p.Phases[0].Tasks[1].Owns -join ',') | Should -Be 'src/render.ts'
+        ($p.Phases[0].Tasks[1].Reads -join ',') | Should -Be 'index.html'
+        @($p.Phases[1].Tasks).Count | Should -Be 0
+    }
+    It 'reads spec and plan safely even when they contain pipe characters (markdown tables)' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','planning');" | Out-Null
+        & sqlite3 $db "UPDATE project SET spec='| col | col |', plan='phase 1' WHERE slug='p1';" | Out-Null
+        $p = Get-ProjectPlan $db 'p1'
+        $p.Spec | Should -Match '\| col \| col \|'
+        $p.Plan | Should -Be 'phase 1'
+    }
+    It 'returns $null for an unknown slug' {
+        $db = New-TempDb
+        (Get-ProjectPlan $db 'ghost') | Should -Be $null
+    }
+}
+
+Describe 'ledger-lib Get-TaskDetail' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'returns the task flattened with its phase + project + owned/read paths' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status,synopsis) VALUES('neon','Neon Snake','approved','a game');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,track,status,brief) VALUES(1,1,'render loop','complex','planned','Draw the grid | tick the snake.');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/render.ts','owns'),(1,'src/game.ts','owns'),(1,'index.html','reads');" | Out-Null
+        $d = Get-TaskDetail $db 1
+        $d.Id | Should -Be 1
+        $d.Name | Should -Be 'render loop'
+        $d.Track | Should -Be 'complex'
+        $d.Brief | Should -Match 'tick the snake'
+        $d.PhasePosition | Should -Be 1
+        $d.PhaseStatus | Should -Be 'gated'
+        $d.ProjectSlug | Should -Be 'neon'
+        $d.ProjectStatus | Should -Be 'approved'
+        $d.ProjectSynopsis | Should -Be 'a game'
+        $d.ProjectId | Should -Be 1
+        ($d.Owns -join ',') | Should -Be 'src/game.ts,src/render.ts'
+        ($d.Reads -join ',') | Should -Be 'index.html'
+    }
+    It 'returns $null for an unknown task id' {
+        $db = New-TempDb
+        (Get-TaskDetail $db 99) | Should -Be $null
+    }
+}
+
+Describe 'ledger-lib Get-PhaseFirePlan' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'ledger-lib.ps1')
+        # An approved project, phase 1 gated with two file-disjoint planned tasks (t1 owns a.ts, t2 owns b.ts).
+        function SeedProject($db, $projStatus = 'approved', $ph1Status = 'gated') {
+            & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon','$projStatus');" | Out-Null
+            & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','$ph1Status'),(1,2,'Play','pending');" | Out-Null
+            & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'a-task','planned'),(1,1,'b-task','planned');" | Out-Null
+            & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/a.ts','owns'),(2,'src/b.ts','owns');" | Out-Null
+        }
+    }
+    It 'resolves the current gated phase by default and lists its fireable tasks' {
+        $db = New-TempDb; SeedProject $db
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        $fp.Phase.Position | Should -Be 1
+        @($fp.Fireable).Count | Should -Be 2
+        ($fp.Fireable.Id | Sort-Object) -join ',' | Should -Be '1,2'
+        $fp.Gate.Ok | Should -BeTrue
+    }
+    It 'includes only planned/approved tasks; skips others with a reason' {
+        $db = New-TempDb; SeedProject $db
+        & sqlite3 $db "UPDATE task SET status='merged' WHERE id=2;" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        @($fp.Fireable).Count | Should -Be 1
+        $fp.Fireable[0].Id | Should -Be 1
+        @($fp.Skipped).Count | Should -Be 1
+        $fp.Skipped[0].Task | Should -Be 2
+        $fp.Skipped[0].Reason | Should -Match 'merged'
+    }
+    It '-Only and -Exclude filter the fireable set' {
+        $db = New-TempDb; SeedProject $db
+        (Get-PhaseFirePlan $db 'neon' 0 @(1) @()).Fireable.Id | Should -Be 1
+        (Get-PhaseFirePlan $db 'neon' 0 @() @(1)).Fireable.Id | Should -Be 2
+    }
+    It 'accepts an explicit -Position' {
+        $db = New-TempDb; SeedProject $db
+        $fp = Get-PhaseFirePlan $db 'neon' 2 @() @()
+        $fp.Phase.Position | Should -Be 2
+        @($fp.Fireable).Count | Should -Be 0
+    }
+    It 'flags an intra-phase owned-path collision (two fireable tasks own the same file)' {
+        $db = New-TempDb; SeedProject $db
+        & sqlite3 $db "UPDATE task_target SET path='src/shared.ts' WHERE task_id IN (1,2);" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 1
+        $fp.Collisions[0].Path | Should -Be 'src/shared.ts'
+        ($fp.Collisions[0].Tasks | Sort-Object) -join ',' | Should -Be '1,2'
+    }
+    It 'a reads-only overlap is NOT a collision' {
+        $db = New-TempDb; SeedProject $db
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'index.html','reads'),(2,'index.html','reads');" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 0
+    }
+    It 'gate is not Ok when the project is not approved' {
+        $db = New-TempDb; SeedProject $db 'plan-gate'
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        $fp.Gate.Ok | Should -BeFalse
+        $fp.Gate.ProjectApproved | Should -BeFalse
+        ($fp.Gate.Reasons -join ' ') | Should -Match 'project status'
+    }
+    It 'gate is Ok for phase 2 once phase 1 is merged and the project is in-progress' {
+        $db = New-TempDb; SeedProject $db 'in-progress' 'merged'
+        & sqlite3 $db "UPDATE phase SET status='gated' WHERE position=2;" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 0 @() @()
+        $fp.Phase.Position | Should -Be 2
+        $fp.Gate.Ok | Should -BeTrue
+        $fp.Gate.PriorsMerged | Should -BeTrue
+    }
+    It 'gate.PriorsMerged is false when an earlier phase has not merged' {
+        $db = New-TempDb; SeedProject $db 'in-progress' 'active'
+        & sqlite3 $db "UPDATE phase SET status='gated' WHERE position=2;" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'neon' 2 @() @()
+        $fp.Gate.PriorsMerged | Should -BeFalse
+        $fp.Gate.Ok | Should -BeFalse
+    }
+    It 'returns $null for an unknown project' {
+        $db = New-TempDb
+        (Get-PhaseFirePlan $db 'ghost' 0 @() @()) | Should -Be $null
+    }
+}
+
+Describe 'ledger-lib Get-PhaseFireCommands' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'builds -Task provision + -Project register splats per fireable task' {
+        $tasks = @(
+            [pscustomobject]@{ Id = 1; Name = 'toolchain'; Owns = @('package.json') },
+            [pscustomobject]@{ Id = 2; Name = 'render loop'; Owns = @('src/render.ts') }
+        )
+        $names = @{ 1 = @{ Name = 'task-1-toolchain'; Branch = 'feat/task-1-toolchain' }; 2 = @{ Name = 'task-2-render-loop'; Branch = 'feat/task-2-render-loop' } }
+        $c = Get-PhaseFireCommands -Tasks $tasks -NameMap $names -ProjectId 7
+        @($c).Count | Should -Be 2
+        $c[0].Task | Should -Be 1
+        $c[0].TaskName | Should -Be 'toolchain'
+        $c[0].Name | Should -Be 'task-1-toolchain'
+        $c[0].Provision.Task | Should -Be 1
+        $c[0].Provision.Name | Should -Be 'task-1-toolchain'
+        $c[0].Provision.Install | Should -BeTrue
+        $c[0].Register.Worktree | Should -Be 'task-1-toolchain'
+        $c[0].Register.WType | Should -Be 'solver'
+        $c[0].Register.Branch | Should -Be 'feat/task-1-toolchain'
+        $c[0].Register.Project | Should -Be 7
+        ($c[1].Owns -join ',') | Should -Be 'src/render.ts'
+    }
+}
+
+Describe 'ledger-lib M2 review hardening' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'Get-ProjectPlan: a newline in a short field does not misalign the row (status stays correct)' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status,synopsis,planner_worktree) VALUES('p1','line1'||char(10)||'line2','approved','syn'||char(10)||'two','pw-123');" | Out-Null
+        $p = Get-ProjectPlan $db 'p1'
+        $p.Status | Should -Be 'approved'
+        $p.RepoKind | Should -Be 'existing'
+        $p.PlannerWorktree | Should -Be 'pw-123'
+    }
+    It 'Get-ProjectPlan: a newline in a phase goal / task name does not shift the phase or task fields' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,goal,status) VALUES(1,1,'A','line1'||char(10)||'line2','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'na'||char(10)||'me','planned');" | Out-Null
+        $p = Get-ProjectPlan $db 'p1'
+        $p.Phases[0].Status | Should -Be 'gated'
+        $p.Phases[0].Tasks[0].Status | Should -Be 'planned'
+    }
+    It 'Get-TaskDetail: a newline in the task name does not crash or shift the phase/project fields' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'na'||char(10)||'me','planned');" | Out-Null
+        $d = Get-TaskDetail $db 1
+        $d.PhasePosition | Should -Be 1
+        $d.PhaseStatus | Should -Be 'gated'
+        $d.ProjectStatus | Should -Be 'approved'
+    }
+    It 'Get-PhaseFirePlan: a task owning the same path twice is NOT a self-collision' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'solo','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/a.ts','owns'),(1,'src/a.ts','owns');" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'p1' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 0
+    }
+    It 'Get-PhaseFirePlan: a real 2-task collision reports distinct ids even when one task has a duplicate owns row' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('p1','P1','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t1','planned'),(1,1,'t2','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/x.ts','owns'),(1,'src/x.ts','owns'),(2,'src/x.ts','owns');" | Out-Null
+        $fp = Get-PhaseFirePlan $db 'p1' 0 @() @()
+        @($fp.Collisions).Count | Should -Be 1
+        ($fp.Collisions[0].Tasks | Sort-Object) -join ',' | Should -Be '1,2'
+    }
+    It 'Get-PhaseFireCommands: a task id missing from the name map throws (no null-identity provision)' {
+        $tasks = @([pscustomobject]@{ Id = 1; Name = 't'; Owns = @('a.ts') })
+        { Get-PhaseFireCommands -Tasks $tasks -NameMap @{ 99 = @{ Name = 'x'; Branch = 'y' } } -ProjectId 1 } | Should -Throw
+    }
+}
+
+Describe 'Get-TaskName' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'builds task-<id>-<slug> from the task name' {
+        Get-TaskName -Id 5 -Name 'Scaffold the Vite toolchain' | Should -Be 'task-5-scaffold-the-vite-toolchain'
+    }
+    It 'falls back to a stable stem when the name has no word characters' {
+        Get-TaskName -Id 9 -Name '///' | Should -Be 'task-9-issue'
+    }
+}
+
+Describe 'Save-TaskBundle (TASK.md)' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'writes TASK.md with the brief, owned + read paths, and project context' {
+        $dest = Join-Path $TestDrive ("wt-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        $detail = [pscustomobject]@{
+            Id = 3; Name = 'render loop'; Track = 'complex'
+            Brief = "Draw the grid.`nTick the snake."
+            PhasePosition = 1; PhaseName = 'Scaffold'
+            ProjectSlug = 'neon'; ProjectName = 'Neon Snake'; ProjectSynopsis = 'a playable game'
+            Owns = @('src/render.ts', 'src/game.ts'); Reads = @('index.html')
+        }
+        $p = Save-TaskBundle -Dest $dest -Detail $detail
+        Test-Path $p | Should -BeTrue
+        $txt = Get-Content $p -Raw
+        $txt | Should -Match 'Task #3: render loop'
+        $txt | Should -Match 'slug `neon`'
+        $txt | Should -Match 'Phase: 1 - Scaffold'
+        $txt | Should -Match 'src/render\.ts'
+        $txt | Should -Match 'index\.html'
+        $txt | Should -Match 'Tick the snake'
+    }
+    It 'handles a task with no brief and no paths' {
+        $dest = Join-Path $TestDrive ("wt2-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        $detail = [pscustomobject]@{
+            Id = 4; Name = 't'; Track = 'simple'; Brief = ''
+            PhasePosition = 2; PhaseName = 'P'; ProjectSlug = 'p'; ProjectName = 'P'; ProjectSynopsis = ''
+            Owns = @(); Reads = @()
+        }
+        $p = Save-TaskBundle -Dest $dest -Detail $detail
+        (Get-Content $p -Raw) | Should -Match 'no brief recorded'
+    }
+}
+
+Describe 'new-worktree.ps1 -Task (parse guard; execution is integration-only)' {
+    It 'new-worktree.ps1 parses with no syntax errors after the -Task edits' {
+        $p = $script:rc.Replace('review-coverage.ps1', 'new-worktree.ps1')
+        $errs = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$errs) | Out-Null
+        @($errs).Count | Should -Be 0
+    }
+    It 'declares a -Task parameter and a Get-TaskDetail call' {
+        $p = $script:rc.Replace('review-coverage.ps1', 'new-worktree.ps1')
+        $src = Get-Content $p -Raw
+        $src | Should -Match '\[int\]\$Task'
+        $src | Should -Match 'Get-TaskDetail'
+    }
+}
+
+Describe 'fire-phase preview (read-only)' {
+    BeforeAll {
+        $script:fp = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'fire-phase.ps1')
+        function SeedFire($db, $projStatus = 'approved', $ph1 = 'gated') {
+            & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon Snake','$projStatus');" | Out-Null
+            & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','$ph1');" | Out-Null
+            & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'toolchain','planned'),(1,1,'render loop','planned');" | Out-Null
+            & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns'),(2,'src/render.ts','owns');" | Out-Null
+        }
+    }
+    It 'previews the phase wave without provisioning or mutating the ledger' {
+        $db = New-TempDb; SeedFire $db
+        $sig = "SELECT (SELECT count(*) FROM worktree)||'/'||(SELECT count(*) FROM activity)||'/'||(SELECT count(*) FROM task WHERE status='in-progress');"
+        $before = & sqlite3 $db $sig
+        $out = (& $script:fp -Project 'neon' -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'fire-phase'
+        $out | Should -Match 'neon'
+        $out | Should -Match 'toolchain'
+        $out | Should -Match 'render loop'
+        $out | Should -Match 'task-1-toolchain'
+        $out | Should -Match 'clear to fire'
+        $out | Should -Match 'preview only'
+        (& sqlite3 $db $sig) | Should -Be $before
+    }
+    It '-Only narrows the previewed wave' {
+        $db = New-TempDb; SeedFire $db
+        $out = (& $script:fp -Project 'neon' -Only 1 -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'toolchain'
+        $out | Should -Not -Match 'render loop'
+    }
+    It 'shows an advisory collision when two tasks own the same path' {
+        $db = New-TempDb; SeedFire $db
+        & sqlite3 $db "UPDATE task_target SET path='src/shared.ts' WHERE task_id IN (1,2);" | Out-Null
+        $out = (& $script:fp -Project 'neon' -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'collision'
+        $out | Should -Match 'src/shared\.ts'
+    }
+    It 'shows the gate reason when the project is not approved' {
+        $db = New-TempDb; SeedFire $db 'plan-gate'
+        $out = (& $script:fp -Project 'neon' -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'not clear to fire'
+        $out | Should -Match 'project status'
+    }
+    It 'throws for an unknown project' {
+        $db = New-TempDb
+        { & $script:fp -Project 'ghost' -DbPath $db 6>$null } | Should -Throw
+    }
+}
+
+Describe 'fire-phase fire guards' {
+    BeforeAll {
+        $script:fp = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'fire-phase.ps1')
+        function SeedFireG($db, $projStatus = 'approved', $ph1 = 'gated') {
+            & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon Snake','$projStatus');" | Out-Null
+            & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','$ph1');" | Out-Null
+            & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'toolchain','planned');" | Out-Null
+            & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns');" | Out-Null
+        }
+    }
+    It 'with -Yes on a phase with no fireable tasks: throws and provisions nothing' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon','approved');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        { & $script:fp -Project 'neon' -Fire -Yes -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*nothing to fire*'
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+    }
+    It 'with -Yes when the project is not approved: throws at the gate and provisions nothing' {
+        $db = New-TempDb; SeedFireG $db 'plan-gate'
+        { & $script:fp -Project 'neon' -Fire -Yes -DbPath $db 6>$null } | Should -Throw
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+        (& sqlite3 $db "SELECT status FROM phase WHERE position=1;") | Should -Be 'gated'
+    }
+    It 'without -Yes, -Fire provisions nothing and leaves the phase gated (unconfirmed fire refused in any host mode)' {
+        $db = New-TempDb; SeedFireG $db
+        # Host-agnostic: under -NonInteractive Read-Host throws (-> the non-interactive guard); interactively it
+        # returns '' (-> graceful abort). Either way the invariant holds: nothing provisioned, phase untouched.
+        try { & $script:fp -Project 'neon' -Fire -DbPath $db 6>$null } catch {}
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+        (& sqlite3 $db "SELECT status FROM phase WHERE position=1;") | Should -Be 'gated'
+    }
+    It 'with a collision and no -Force: throws and provisions nothing' {
+        $db = New-TempDb; SeedFireG $db
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'other','planned');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(2,'package.json','owns');" | Out-Null
+        { & $script:fp -Project 'neon' -Fire -Yes -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*collision*'
+        (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
+    }
+}

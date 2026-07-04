@@ -24,6 +24,12 @@ function Get-ClusterName {
     "cluster-$Lowest-$(ConvertTo-Slug $Title)"
 }
 
+function Get-TaskName {
+    # Folder/branch stem for a project task worktree: task-<id>-<slug-from-task-name>.
+    param([Parameter(Mandatory)][int]$Id, [string]$Name)
+    "task-$Id-$(ConvertTo-Slug $Name)"
+}
+
 function Get-UnapprovedIssues {
     # The members NOT review_status='approved' in the ledger (the grouped provisioning gate).
     # Returns objects with .Issue and .Status ('not synced' when the issue isn't in the ledger).
@@ -215,6 +221,43 @@ function Save-IssuesIndex {
     $issuesMd = Join-Path $Dest "ISSUES.md"
     [System.IO.File]::WriteAllText($issuesMd, ($lines -join $nl), (New-Object System.Text.UTF8Encoding($false)))
     return $issuesMd
+}
+
+function Save-TaskBundle {
+    <# Write TASK.md into $Dest for a project task: the brief + owned/read paths + project/phase context, so the
+       brief is force-includable via @TASK.md (the task's equivalent of a solver's ISSUE.md). Pure (no gh / no DB
+       / no $HubConfig) so it is unit-testable. $Detail is a Get-TaskDetail object. Returns the path. #>
+    param([Parameter(Mandatory)][string]$Dest, [Parameter(Mandatory)][object]$Detail)
+    $nl = [Environment]::NewLine
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# Task #$($Detail.Id): $($Detail.Name)")
+    $lines.Add("")
+    $lines.Add("- Project: $($Detail.ProjectName)  (slug ``$($Detail.ProjectSlug)``)")
+    $lines.Add("- Phase: $($Detail.PhasePosition) - $($Detail.PhaseName)")
+    $lines.Add("- Track: $($Detail.Track)")
+    if ($Detail.ProjectSynopsis) { $lines.Add("- Project synopsis: $($Detail.ProjectSynopsis)") }
+    $lines.Add("")
+    $lines.Add("> Local brief written by the worktree hub from the ledger. Git-excluded; safe to read, do not commit.")
+    $lines.Add("")
+    if (@($Detail.Owns).Count) {
+        $lines.Add("## You OWN these files (edit only these; a sibling task owns the rest of the phase)")
+        $lines.Add("")
+        foreach ($p in $Detail.Owns) { $lines.Add("- ``$p``") }
+        $lines.Add("")
+    }
+    if (@($Detail.Reads).Count) {
+        $lines.Add("## Shared / read-only (reconciled at assembly - do not claim ownership)")
+        $lines.Add("")
+        foreach ($p in $Detail.Reads) { $lines.Add("- ``$p``") }
+        $lines.Add("")
+    }
+    $lines.Add("## Brief")
+    $lines.Add("")
+    $lines.Add($(if ($Detail.Brief) { $Detail.Brief } else { '(no brief recorded)' }))
+    $lines.Add("")
+    $taskMd = Join-Path $Dest "TASK.md"
+    [System.IO.File]::WriteAllText($taskMd, ($lines -join $nl), (New-Object System.Text.UTF8Encoding($false)))
+    return $taskMd
 }
 
 function Copy-HubExperts {

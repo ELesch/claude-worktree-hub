@@ -11,6 +11,11 @@
 #>
 
 function q([string]$s) { if ($null -eq $s) { return '' } ($s -replace "'", "''") }
+# SQL fragment: sanitize a SHORT free-text column for safe single-line, pipe-joined output. Replaces '|' -> '/'
+# (so the field separator survives) AND CR/LF -> space (so an embedded newline can't split one logical row
+# across physical lines and misalign the PowerShell -split). Large markdown columns (spec/plan/brief) are NOT
+# read this way — they are fetched as separate raw scalar queries so their pipes/newlines round-trip intact.
+function SqlText([string]$col) { "replace(replace(replace($col,'|','/'),char(10),' '),char(13),' ')" }
 # Issue numbers owned by an ACTIVE worktree: the single worktree.issue UNION the worktree_issue
 # join rows (grouped waves). The one in-flight/eligibility definition shared by clusters + next.
 function ActiveMemberIssuesSql([string]$ActiveStatuses) {
@@ -207,6 +212,133 @@ function Get-BatchFirePlan {
         else { $prov.Issue = [int]$s.Lowest; $reg.Issue = [int]$s.Lowest }
         $out.Add([pscustomobject]@{ Kind = $s.Kind; Name = $nm.Name; Branch = $nm.Branch
                 Members = @($s.Members); Lowest = [int]$s.Lowest; Provision = $prov; Register = $reg })
+    }
+    @($out)
+}
+
+# Read-only: the full nested project -> phases -> tasks -> targets shape (no launching, no GitHub). Returns
+# $null if no such slug. The one project read engine — backs Get-PhaseFirePlan, and (later) the explorer +
+# rollups. Short free-text fields are pipe-joined (| -> / , the existing convention); spec/plan are read raw.
+function Get-ProjectPlan([string]$Db, [string]$Slug) {
+    $s = q $Slug
+    $row = (& sqlite3 -separator '|' $Db "SELECT id, slug, $(SqlText 'name'), $(SqlText "COALESCE(intent,'')"), status, repo_kind, $(SqlText "COALESCE(synopsis,'')"), COALESCE(planner_worktree,'') FROM project WHERE slug='$s';")
+    if (-not $row) { return $null }
+    $f = $row -split '\|', 8
+    $projId = [int]$f[0]
+    $spec = (& sqlite3 $Db "SELECT COALESCE(spec,'') FROM project WHERE id=$projId;") -join "`n"
+    $plan = (& sqlite3 $Db "SELECT COALESCE(plan,'') FROM project WHERE id=$projId;") -join "`n"
+    $phases = [System.Collections.Generic.List[object]]::new()
+    foreach ($pr in @(& sqlite3 -separator '|' $Db "SELECT id, position, $(SqlText 'name'), $(SqlText "COALESCE(goal,'')"), status, $(SqlText "COALESCE(gate_note,'')") FROM phase WHERE project_id=$projId ORDER BY position;")) {
+        if (-not $pr) { continue }
+        $pf = $pr -split '\|', 6
+        $phaseId = [int]$pf[0]
+        $tasks = [System.Collections.Generic.List[object]]::new()
+        foreach ($tr in @(& sqlite3 -separator '|' $Db "SELECT id, $(SqlText 'name'), track, status, COALESCE(worktree,''), COALESCE(branch,''), COALESCE(pr,'') FROM task WHERE phase_id=$phaseId ORDER BY id;")) {
+            if (-not $tr) { continue }
+            $tf = $tr -split '\|', 7
+            $taskId = [int]$tf[0]
+            $owns  = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
+            $reads = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
+            $tasks.Add([pscustomobject]@{ Id = $taskId; Name = $tf[1]; Track = $tf[2]; Status = $tf[3]; Worktree = $tf[4]; Branch = $tf[5]; Pr = $tf[6]; Owns = $owns; Reads = $reads })
+        }
+        $phases.Add([pscustomobject]@{ Id = $phaseId; Position = [int]$pf[1]; Name = $pf[2]; Goal = $pf[3]; Status = $pf[4]; GateNote = $pf[5]; Tasks = @($tasks) })
+    }
+    [pscustomobject]@{ Id = $projId; Slug = $f[1]; Name = $f[2]; Intent = $f[3]; Status = $f[4]; RepoKind = $f[5]; Synopsis = $f[6]; PlannerWorktree = $f[7]; Spec = $spec; Plan = $plan; Phases = @($phases) }
+}
+
+# Read-only: one task flattened with its phase + project + owned/read paths. Returns $null if no such task.
+# Backs new-worktree.ps1 -Task (the gate decision + worktree naming + TASK.md), which only knows the task id.
+function Get-TaskDetail([string]$Db, [int]$TaskId) {
+    $row = (& sqlite3 -separator '|' $Db @"
+SELECT t.id, $(SqlText 't.name'), t.track, t.status, COALESCE(t.worktree,''), COALESCE(t.branch,''), COALESCE(t.pr,''),
+       ph.id, ph.position, $(SqlText 'ph.name'), ph.status,
+       p.id, p.slug, $(SqlText 'p.name'), p.status, $(SqlText "COALESCE(p.synopsis,'')")
+FROM task t JOIN phase ph ON ph.id=t.phase_id JOIN project p ON p.id=t.project_id WHERE t.id=$TaskId;
+"@)
+    if (-not $row) { return $null }
+    $f = $row -split '\|', 16
+    $brief = (& sqlite3 $Db "SELECT COALESCE(brief,'') FROM task WHERE id=$TaskId;") -join "`n"
+    $owns  = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
+    $reads = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
+    [pscustomobject]@{
+        Id = [int]$f[0]; Name = $f[1]; Brief = $brief; Track = $f[2]; Status = $f[3]; Worktree = $f[4]; Branch = $f[5]; Pr = $f[6]
+        PhaseId = [int]$f[7]; PhasePosition = [int]$f[8]; PhaseName = $f[9]; PhaseStatus = $f[10]
+        ProjectId = [int]$f[11]; ProjectSlug = $f[12]; ProjectName = $f[13]; ProjectStatus = $f[14]; ProjectSynopsis = $f[15]
+        Owns = $owns; Reads = $reads
+    }
+}
+
+# Read-only: for a project's target phase, its fireable tasks (status planned|approved after -Only/-Exclude),
+# the advisory intra-phase owns-path collisions, and the hard gate decision. NO worktree naming (the driver
+# owns that, via hub-lib Get-TaskName). $Position 0 = the current gated phase. Returns $null if no such project.
+function Get-PhaseFirePlan([string]$Db, [string]$Slug, [int]$Position, [int[]]$Only, [int[]]$Exclude) {
+    $proj = Get-ProjectPlan $Db $Slug
+    if (-not $proj) { return $null }
+    $only = @($Only | Where-Object { $_ -gt 0 })
+    $excl = @($Exclude | Where-Object { $_ -gt 0 })
+
+    # target phase: explicit position, else the lowest-position 'gated' phase
+    $phase = if ($Position -gt 0) { @($proj.Phases | Where-Object { $_.Position -eq $Position })[0] }
+    else { @($proj.Phases | Where-Object { $_.Status -eq 'gated' } | Sort-Object Position)[0] }
+
+    $fireable = [System.Collections.Generic.List[object]]::new()
+    $skipped = @(); $collisions = @()
+    if ($phase) {
+        foreach ($t in @($phase.Tasks)) {
+            $drop = $null
+            if ($t.Status -notin @('planned', 'approved')) { $drop = "status=$($t.Status)" }
+            elseif ($only.Count -and ($only -notcontains $t.Id)) { $drop = 'not in -Only' }
+            elseif ($excl.Count -and ($excl -contains $t.Id)) { $drop = 'excluded' }
+            if ($drop) { $skipped += [pscustomobject]@{ Task = $t.Id; Name = $t.Name; Reason = $drop }; continue }
+            $fireable.Add($t)
+        }
+        # advisory: two FIREABLE tasks that OWN the same path (the planner's disjointness guarantee, checked).
+        # A HashSet per path dedups a single task's repeated owns rows, so a task never "collides" with itself
+        # and a real collision reports DISTINCT task ids (not a doubled id).
+        $byPath = @{}
+        foreach ($t in $fireable) {
+            foreach ($p in @($t.Owns)) {
+                if (-not $byPath.ContainsKey($p)) { $byPath[$p] = [System.Collections.Generic.HashSet[int]]::new() }
+                [void]$byPath[$p].Add([int]$t.Id)
+            }
+        }
+        foreach ($p in ($byPath.Keys | Sort-Object)) {
+            if ($byPath[$p].Count -gt 1) { $collisions += [pscustomobject]@{ Path = $p; Tasks = @($byPath[$p] | Sort-Object) } }
+        }
+    }
+
+    # gate: project approved/in-progress + target phase gated + every prior phase merged/done/skipped
+    $reasons = @()
+    $projOk = $proj.Status -in @('approved', 'in-progress')
+    if (-not $projOk) { $reasons += "project status=$($proj.Status) (need approved)" }
+    if (-not $phase) { $reasons += 'no gated/target phase' }
+    elseif ($phase.Status -ne 'gated') { $reasons += "phase $($phase.Position) status=$($phase.Status) (need gated)" }
+    $phaseOk = [bool]($phase -and $phase.Status -eq 'gated')
+    $priorsOk = $true
+    if ($phase) {
+        foreach ($ph in @($proj.Phases)) {
+            if ($ph.Position -lt $phase.Position -and $ph.Status -notin @('merged', 'done', 'skipped')) {
+                $priorsOk = $false; $reasons += "phase $($ph.Position) not merged (status=$($ph.Status))"
+            }
+        }
+    }
+    $gate = [pscustomobject]@{ ProjectApproved = $projOk; PhaseGated = $phaseOk; PriorsMerged = $priorsOk; Ok = ($projOk -and $phaseOk -and $priorsOk); Reasons = @($reasons) }
+
+    [pscustomobject]@{ Project = $proj; Phase = $phase; Fireable = @($fireable); Skipped = @($skipped); Collisions = @($collisions); Gate = $gate }
+}
+
+# Pure: given fireable task objects + a resolved name-map (taskId -> @{Name;Branch}) + the project id, return
+# per-task SPLAT-READY hashtables for new-worktree.ps1 (-Task <id>) and review-coverage.ps1 register (-Project).
+# Mirrors Get-BatchFirePlan; lets the exact fire command list be asserted in tests without launching a window.
+function Get-PhaseFireCommands {
+    param([Parameter(Mandatory)]$Tasks, [Parameter(Mandatory)][hashtable]$NameMap, [int]$ProjectId)
+    $out = [System.Collections.Generic.List[object]]::new()
+    foreach ($t in @($Tasks)) {
+        $nm = $NameMap[$t.Id]
+        if (-not $nm) { throw "Get-PhaseFireCommands: no name-map entry for task $($t.Id) — the caller must supply a name for every fireable task." }
+        $prov = @{ Task = [int]$t.Id; Name = $nm.Name; Install = $true }
+        $reg = @{ Worktree = $nm.Name; WType = 'solver'; Branch = $nm.Branch; Project = $ProjectId }
+        $out.Add([pscustomobject]@{ Task = [int]$t.Id; TaskName = $t.Name; Name = $nm.Name; Branch = $nm.Branch; Owns = @($t.Owns); Provision = $prov; Register = $reg })
     }
     @($out)
 }
