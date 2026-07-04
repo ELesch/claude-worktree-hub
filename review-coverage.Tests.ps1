@@ -1418,3 +1418,52 @@ Describe 'new-worktree.ps1 -Task (parse guard; execution is integration-only)' {
         $src | Should -Match 'Get-TaskDetail'
     }
 }
+
+Describe 'fire-phase preview (read-only)' {
+    BeforeAll {
+        $script:fp = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'fire-phase.ps1')
+        function SeedFire($db, $projStatus = 'approved', $ph1 = 'gated') {
+            & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('neon','Neon Snake','$projStatus');" | Out-Null
+            & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','$ph1');" | Out-Null
+            & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'toolchain','planned'),(1,1,'render loop','planned');" | Out-Null
+            & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns'),(2,'src/render.ts','owns');" | Out-Null
+        }
+    }
+    It 'previews the phase wave without provisioning or mutating the ledger' {
+        $db = New-TempDb; SeedFire $db
+        $sig = "SELECT (SELECT count(*) FROM worktree)||'/'||(SELECT count(*) FROM activity)||'/'||(SELECT count(*) FROM task WHERE status='in-progress');"
+        $before = & sqlite3 $db $sig
+        $out = (& $script:fp -Project 'neon' -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'fire-phase'
+        $out | Should -Match 'neon'
+        $out | Should -Match 'toolchain'
+        $out | Should -Match 'render loop'
+        $out | Should -Match 'task-1-toolchain'
+        $out | Should -Match 'clear to fire'
+        $out | Should -Match 'preview only'
+        (& sqlite3 $db $sig) | Should -Be $before
+    }
+    It '-Only narrows the previewed wave' {
+        $db = New-TempDb; SeedFire $db
+        $out = (& $script:fp -Project 'neon' -Only 1 -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'toolchain'
+        $out | Should -Not -Match 'render loop'
+    }
+    It 'shows an advisory collision when two tasks own the same path' {
+        $db = New-TempDb; SeedFire $db
+        & sqlite3 $db "UPDATE task_target SET path='src/shared.ts' WHERE task_id IN (1,2);" | Out-Null
+        $out = (& $script:fp -Project 'neon' -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'collision'
+        $out | Should -Match 'src/shared\.ts'
+    }
+    It 'shows the gate reason when the project is not approved' {
+        $db = New-TempDb; SeedFire $db 'plan-gate'
+        $out = (& $script:fp -Project 'neon' -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'not clear to fire'
+        $out | Should -Match 'project status'
+    }
+    It 'throws for an unknown project' {
+        $db = New-TempDb
+        { & $script:fp -Project 'ghost' -DbPath $db 6>$null } | Should -Throw
+    }
+}
