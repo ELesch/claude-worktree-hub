@@ -6,13 +6,15 @@
   .git redirect pointer, configures the fetch refspec + gc.auto=0, creates the base
   worktree (default 'main') with upstream tracking, and generates hub.config.json.
 .EXAMPLE
-  .\init-hub.ps1 -CloneUrl https://github.com/owner/repo.git
-  .\init-hub.ps1 -CloneUrl https://github.com/owner/repo.git -Repo owner/repo -DryRun
+  .\init-hub.ps1 -CloneUrl https://github.com/owner/repo.git         # bootstrap FROM an existing repo
+  .\init-hub.ps1 -NewRepo owner/new-repo                             # CREATE a new private repo, then bootstrap it
+  .\init-hub.ps1 -NewRepo owner/new-repo -DryRun                     # preview: prints the plan, creates nothing
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$CloneUrl,
-    [string]$Repo,                       # owner/repo for gh; derived from CloneUrl if omitted
+    [string]$CloneUrl,                   # existing repo to bootstrap FROM (mutually exclusive with -NewRepo)
+    [string]$NewRepo,                    # owner/name of a NEW repo to CREATE, then bootstrap (gh repo create)
+    [string]$Repo,                       # owner/repo for gh; derived from CloneUrl/NewRepo if omitted
     [string]$DefaultBranch = 'main',
     [string]$BaseWorktree  = 'main',
     [string]$PackageManager = 'pnpm',
@@ -20,6 +22,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Hub = $PSScriptRoot
+. (Join-Path $Hub 'hub-lib.ps1')     # Resolve-NewRepoSpec (pure; defines functions only)
+
+# Exactly one source: an existing repo (-CloneUrl) or a new one to create (-NewRepo).
+if ($NewRepo -and $CloneUrl) { throw "Pass either -CloneUrl (existing repo) or -NewRepo owner/name (create a new repo), not both." }
+if (-not $NewRepo -and -not $CloneUrl) { throw "Pass -CloneUrl <url> for an existing repo, or -NewRepo owner/name to create a new one." }
+if ($NewRepo) {
+    $spec = Resolve-NewRepoSpec -NewRepo $NewRepo
+    $Repo = $spec.Repo; $CloneUrl = $spec.CloneUrl   # feed the derived values into the existing flow below
+}
 
 function Step([string]$desc, [scriptblock]$action) {
     Write-Host "==> $desc" -ForegroundColor Cyan
@@ -27,6 +38,7 @@ function Step([string]$desc, [scriptblock]$action) {
     else { & $action }
 }
 function Invoke-Git { & git @args; if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed (exit $LASTEXITCODE)" } }
+function Invoke-Gh  { & gh  @args; if ($LASTEXITCODE -ne 0) { throw "gh $($args -join ' ') failed (exit $LASTEXITCODE)" } }
 
 # derive repo slug from the clone URL if not supplied
 if (-not $Repo) {
@@ -40,6 +52,11 @@ foreach ($exe in 'git', 'gh') {
     if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) { throw "$exe not found on PATH." }
 }
 if (-not $DryRun -and (Test-Path (Join-Path $Hub '.bare'))) { throw ".bare already exists - hub looks initialized. Aborting. (If a previous run half-finished, remove BOTH .bare and .git, then re-run.)" }
+
+if ($NewRepo) {
+    Write-Host "Creating a NEW private GitHub repo $Repo (seeded with an initial commit + default branch)..." -ForegroundColor Green
+    Step "Creating GitHub repo $Repo (gh repo create --private --add-readme)" { Invoke-Gh repo create $Repo --private --add-readme }
+}
 
 Step "Bare-cloning $CloneUrl -> .bare\" { Invoke-Git clone --bare $CloneUrl (Join-Path $Hub '.bare') }
 

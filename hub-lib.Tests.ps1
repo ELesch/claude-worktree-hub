@@ -21,3 +21,37 @@ Describe 'Copy-HubExperts' {
         (Copy-HubExperts -Hub $hub -WtPath $wt) | Should -Be 0
     }
 }
+
+Describe 'Resolve-NewRepoSpec' {
+    It 'derives owner, name, repo, and HTTPS clone URL from owner/name' {
+        $s = Resolve-NewRepoSpec -NewRepo 'ELesch/neon-snake'
+        $s.Owner    | Should -Be 'ELesch'
+        $s.Name     | Should -Be 'neon-snake'
+        $s.Repo     | Should -Be 'ELesch/neon-snake'
+        $s.CloneUrl | Should -Be 'https://github.com/ELesch/neon-snake.git'
+    }
+    It 'defaults HubPath to a sibling <name>-hub of -SiblingOf' {
+        $s = Resolve-NewRepoSpec -NewRepo 'ELesch/neon-snake' -SiblingOf 'C:\mydev\claude-worktree-hub'
+        $s.HubPath | Should -Be 'C:\mydev\neon-snake-hub'
+    }
+    It '-HubPath overrides the sibling default' {
+        $s = Resolve-NewRepoSpec -NewRepo 'ELesch/neon-snake' -HubPath 'D:\deploys\snake' -SiblingOf 'C:\mydev\claude-worktree-hub'
+        $s.HubPath | Should -Be 'D:\deploys\snake'
+    }
+    It 'falls back to a bare <name>-hub when neither -HubPath nor -SiblingOf is given' {
+        (Resolve-NewRepoSpec -NewRepo 'me/widgets').HubPath | Should -Be 'widgets-hub'
+    }
+    It 'allows dots, underscores, and hyphens in the repo name' {
+        { Resolve-NewRepoSpec -NewRepo 'me/my_cool.app-2' } | Should -Not -Throw
+    }
+    It 'throws on a missing slash' {
+        { Resolve-NewRepoSpec -NewRepo 'notaslug' } | Should -Throw -ExpectedMessage '*owner/name*'
+    }
+    It 'throws on an empty owner or empty name' {
+        { Resolve-NewRepoSpec -NewRepo '/name' } | Should -Throw -ExpectedMessage '*owner/name*'
+        { Resolve-NewRepoSpec -NewRepo 'owner/' } | Should -Throw -ExpectedMessage '*owner/name*'
+    }
+    It 'throws on more than one slash (a path, not owner/name)' {
+        { Resolve-NewRepoSpec -NewRepo 'a/b/c' } | Should -Throw -ExpectedMessage '*owner/name*'
+    }
+}

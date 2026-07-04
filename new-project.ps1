@@ -7,17 +7,22 @@
     project (review-coverage.ps1 project new), provisions a planner worktree (new-worktree.ps1), registers it
     (-WType planner -Project), and launches it through the windowed wrapper with the canonical planner prompt.
     -DryRun previews everything (writes nothing); -NoLaunch provisions without opening the window.
-    Bootstrapping a brand-new repo (-NewRepo) ships in Milestone 4 - use an existing repo for now.
+    -NewRepo owner/name bootstraps a BRAND-NEW private repo and its own sibling hub deployment
+    (<name>-hub, or -HubPath <dir>), then runs the project + planner inside it.
 .EXAMPLE
     .\new-project.ps1 -Name 'Neon Snake game' -Intent 'ship a playable browser game'
     .\new-project.ps1 -Name 'Billing revamp' -DryRun     # preview the project + planner prompt, write nothing
+    .\new-project.ps1 -Name 'Neon Snake' -NewRepo ELesch/neon-snake            # create the repo + deployment, then plan
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Name,   # the project's human name (drives the slug)
     [string]$Intent,                        # the one-line "why"
     [string]$Slug,                          # override the derived slug
-    [string]$NewRepo,                       # owner/name to bootstrap a NEW repo (Milestone 4 - guarded)
+    [string]$NewRepo,                       # owner/name to CREATE a new repo + its own sibling hub deployment
+    [string]$HubPath,                       # deployment dir for -NewRepo (default: sibling <name>-hub of this hub)
+    [string]$Source = 'C:\mydev\claude-worktree-hub',   # tooling source clone overlaid into the new deployment
+    [string]$RepoKind = 'existing',         # stamped on the project row; the -NewRepo re-dispatch passes 'new'
     [switch]$NoLaunch,                      # provision + register but do not open the planner window
     [switch]$DryRun,                        # preview only: print the plan + planner prompt, write nothing
     [switch]$SkipInstall,                   # skip the planner worktree's dependency install
@@ -30,10 +35,51 @@ if (-not $Repo -and $HubConfig) { $Repo = $HubConfig.repo }
 if (-not $Repo) { $Repo = '<owner/repo>' }
 $db = if ($DbPath) { $DbPath } else { Join-Path $Hub '.review\coverage.db' }
 
-# -NewRepo bootstrapping is Milestone 4 (the setup-hub/init-hub deployment layer). Guard clearly (before any
-# DB access, so the message is the same with or without a ledger).
+# -NewRepo: bootstrap a brand-new repo + its own hub deployment, then run THIS project inside it.
+# (Runs before the ledger-exists check below: the new deployment has no ledger yet — it gets one from setup-hub.)
 if ($NewRepo) {
-    throw "-NewRepo bootstrapping ('$NewRepo') ships in Milestone 4. For now, run new-project.ps1 inside an existing hub deployment (omit -NewRepo)."
+    $spec = Resolve-NewRepoSpec -NewRepo $NewRepo -HubPath $HubPath -SiblingOf $Hub
+    Write-Host "=== new-project -NewRepo: $($spec.Repo)  ->  deployment $($spec.HubPath) ===" -ForegroundColor Cyan
+    if (Test-Path (Join-Path $spec.HubPath '.bare')) {
+        throw "a deployment already exists at $($spec.HubPath) (.bare present). Pass -HubPath <dir> for a fresh location, or run new-project.ps1 (no -NewRepo) inside that hub."
+    }
+    if ($DryRun) {
+        Write-Host "`n-- would (in order) --" -ForegroundColor DarkYellow
+        Write-Host "   1. mkdir $($spec.HubPath)" -ForegroundColor Gray
+        Write-Host "   2. overlay the hub tooling from $Source into it   (Invoke-UpdateHub)" -ForegroundColor Gray
+        Write-Host "   3. $($spec.HubPath)\setup-hub.ps1 -NewRepo $($spec.Repo) -Yes   (gh repo create + bare clone + config + ledger + PRODUCT.md)" -ForegroundColor Gray
+        Write-Host "   4. $($spec.HubPath)\new-project.ps1 -Name '$Name' -RepoKind new   (create the project + launch the planner INSIDE the new hub)" -ForegroundColor Gray
+        Write-Host "`n(dry-run - nothing created. Re-run without -DryRun to bootstrap the repo + deployment.)" -ForegroundColor Cyan
+        return
+    }
+    # 1. stand up the deployment dir + tooling (reuse update-hub's tested overlay; its main() is guarded off when
+    #    dot-sourced). Capture $Source FIRST: dot-sourcing update-hub re-runs its own param() block in THIS scope,
+    #    which would otherwise reset $Source to update-hub's default and silently void the -Source override.
+    $toolingSource = $Source
+    New-Item -ItemType Directory -Force -Path $spec.HubPath | Out-Null
+    . (Join-Path $PSScriptRoot 'update-hub.ps1')
+    Invoke-UpdateHub -Source $toolingSource -Target $spec.HubPath
+    # 2. bootstrap the repo + deployment (creates the GH repo, bare clone, hub.config.json, ledger, PRODUCT.md).
+    #    setup-hub EXITs with the doctor's GLOBAL readiness verdict (0 ready / 1 any blocker) - a non-bootstrap
+    #    blocker (base-worktree upstream, a stray prereq) can make it 1 even when the repo+deployment were created
+    #    fine. Judge success by the concrete artifacts (.bare + ledger), not that verdict; only a MISSING deployment
+    #    is fatal here (and recovery is to finish inside the new hub, so name that command in the error).
+    & (Join-Path $spec.HubPath 'setup-hub.ps1') -NewRepo $spec.Repo -Yes
+    $setupExit = $LASTEXITCODE
+    $innerDb = Join-Path $spec.HubPath '.review\coverage.db'
+    if (-not (Test-Path (Join-Path $spec.HubPath '.bare')) -or -not (Test-Path $innerDb)) {
+        throw "bootstrap did not produce a usable deployment at $($spec.HubPath) (setup-hub exit $setupExit; .bare or ledger missing). Fix the blockers it reported, then run inside it:  new-project.ps1 -Name '$Name' -RepoKind new"
+    }
+    if ($setupExit) { Write-Host "  note: setup-hub reported blockers (exit $setupExit) but the deployment exists; continuing. Run hub-doctor.ps1 in $($spec.HubPath) to review." -ForegroundColor Yellow }
+    # 3. run the project + planner INSIDE the new deployment (repo_kind=new steers the planner to architect-from-scratch)
+    $inner = @{ Name = $Name; RepoKind = 'new' }
+    if ($Intent)      { $inner.Intent = $Intent }
+    if ($Slug)        { $inner.Slug = $Slug }
+    if ($NoLaunch)    { $inner.NoLaunch = $true }
+    if ($SkipInstall) { $inner.SkipInstall = $true }
+    & (Join-Path $spec.HubPath 'new-project.ps1') @inner
+    Write-Host "`n=== new repo $($spec.Repo) bootstrapped; project launched in $($spec.HubPath) ===" -ForegroundColor Green
+    return
 }
 if (-not (Test-Path $db)) { throw "ledger DB not found: $db  (run review-coverage.ps1 init first)." }
 
@@ -78,6 +124,7 @@ if ($exists) { throw "project '$slug' already exists (id $exists). Pass a differ
 # 1. create the project row (hashtable-splat the optional -Intent; array-splatting a named param binds
 #    positionally in PS7 and fails - see the batch-lane hub finding)
 $opt = @{}; if ($Intent) { $opt.Intent = $Intent }
+if ($RepoKind -and $RepoKind -ne 'existing') { $opt.RepoKind = $RepoKind }
 & $rc project new -Slug $slug -Name $Name -DbPath $db @opt | Out-Null
 if ($LASTEXITCODE) { throw "project new failed (exit $LASTEXITCODE)." }
 $idRaw = (& sqlite3 $db "SELECT id FROM project WHERE slug='$slug';")
