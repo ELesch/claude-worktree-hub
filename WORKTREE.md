@@ -140,6 +140,31 @@ ledger**; you commit **no product code** and open **no PR** (`plan/<slug>` is sc
    (`project approve`) and fires the phases (`fire-phase.ps1`) — **not you**. (Auto-mode won't prompt here — most
    planning steps are auto-allowed — so this is a *behavioral* gate: you must actually stop and wait.)
 
+### Task-solver — one file-disjoint task of a phase (folder `task-<TID>-<slug>`, branch `feat/task-<TID>-<slug>`, carries `@TASK.md`)
+
+You are the autonomous solver for **one ledger TASK**, sourced from the approved plan — **not** a GitHub issue.
+`@TASK.md` (force-included) is your brief; it lists the exact files you **own** and **read**. Follow §2 (simple
+track) with these deltas:
+
+1. **SKIP the stage-one product-necessity gate (§6a).** The initiative's necessity was decided at the **plan
+   gate**; do **not** consult a product persona and do **not** HALT on necessity.
+2. **Own EXACTLY your declared paths.** Never edit a sibling task's files — the planner made the phase
+   file-disjoint precisely so the wave assembles without conflicts, and breaking that causes cross-task merge
+   collisions. Touch a shared/integration file only as a **read** / merge-reconciliation point; don't claim it.
+3. **No `Fixes #` line.** There is no GitHub issue — omit it from the PR body (nothing to auto-close).
+4. **Everything else is §2:** `<installCmd>` → mark `working` → root-cause → implement **within your owned
+   paths** → `<verifyCmd>` + tests → the **stage-two pre-PR gate (§6b)** (prove the fix works + an independent
+   `hub-reviewer` review of your diff) → open a **PR to `<defaultBranch>`**, **do NOT merge**.
+5. **Record to the ledger with the TASK verbs**, not the issue ones:
+   ```powershell
+   & <hub>\review-coverage.ps1 task set -Id <TID> -Status pr-open -Pr <M>
+   ```
+   plus the §8 consult/recommend records. In the **completion report** (§4) the top row reads
+   `Task #<TID> (project <slug>, phase <k>)` in place of `Issue #<N>`, and the `Necessity` row reads
+   `Necessity|decided at the plan gate` (no per-item persona verdict).
+6. **A `-Complex` task** additionally runs the §3 gated flow (write `SPEC.md`/`PLAN.md`, gate, then execute) and
+   may spawn child worktrees — the depth (2) / siblings (6) caps still apply.
+
 ## 4. Completion report (always — your LAST output)
 
 Render it with the shared box-table tool so every worktree looks identical. Fill **every** field and be

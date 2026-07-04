@@ -63,3 +63,17 @@ Describe 'M6: WORKTREE.md planner standing rules' {
         $worktreeMd | Should -Match 'plan gate'
     }
 }
+
+Describe 'M6: WORKTREE.md task-solver standing rules' {
+    It 'documents the task-solver: sourced from a ledger task via TASK.md' {
+        $worktreeMd | Should -Match 'Task-solver'
+        $worktreeMd | Should -Match '@TASK.md'
+        $worktreeMd | Should -Match 'task-<TID>-<slug>'
+    }
+    It 'documents the two project-task deltas: skips the necessity gate, no Fixes-# line, owns exact paths' {
+        $worktreeMd | Should -Match 'SKIP the stage-one'
+        $worktreeMd | Should -Match 'No `Fixes #`'
+        $worktreeMd | Should -Match 'Own EXACTLY'
+        $worktreeMd | Should -Match 'task set -Id'
+    }
+}
