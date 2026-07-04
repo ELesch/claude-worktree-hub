@@ -1566,3 +1566,42 @@ Describe 'New-PlannerSeedPrompt (gated planner prompt, in hub-lib)' {
         $p | Should -Match 'hub-architect'
     }
 }
+
+Describe 'new-project.ps1 preview + guards (read-only)' {
+    BeforeAll { $script:np = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'new-project.ps1') }
+    It 'parses with no syntax errors' {
+        $errs = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($script:np, [ref]$null, [ref]$errs) | Out-Null
+        @($errs).Count | Should -Be 0
+    }
+    It '-DryRun prints the plan + planner prompt and creates no project row' {
+        $db = New-TempDb
+        $out = (& $script:np -Name 'Neon Snake game' -Intent 'ship a game' -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'planner-neon-snake-game'
+        $out | Should -Match 'plan/neon-snake-game'
+        $out | Should -Match 'PLANNER for project'
+        $out | Should -Match '@WORKTREE.md'
+        $out | Should -Match 'project set-spec'
+        $out | Should -Match 'task target .* -Targets'
+        $out | Should -Match 'plan-gate'
+        $out | Should -Match 'dry-run'
+        (& sqlite3 $db "SELECT count(*) FROM project;") | Should -Be '0'
+    }
+    It '-NewRepo throws a clear Milestone 4 guard (no bootstrapping yet)' {
+        $db = New-TempDb
+        { & $script:np -Name 'X' -NewRepo 'me/x' -DryRun -DbPath $db 6>$null } | Should -Throw -ExpectedMessage '*Milestone 4*'
+    }
+    It '-Slug overrides the derived slug' {
+        $db = New-TempDb
+        $out = (& $script:np -Name 'Neon Snake game' -Slug 'snake' -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'planner-snake'
+        $out | Should -Not -Match 'planner-neon-snake-game'
+    }
+    It '-DryRun notes an existing slug without creating anything' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name) VALUES('neon-snake-game','old');" | Out-Null
+        $out = (& $script:np -Name 'Neon Snake game' -DryRun -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'already exists'
+        (& sqlite3 $db "SELECT count(*) FROM project;") | Should -Be '1'
+    }
+}
