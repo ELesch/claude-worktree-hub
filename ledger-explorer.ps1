@@ -974,11 +974,14 @@ const DETAIL = {
     const pid=String(r.id);
     const phs=phasesByProject.get(pid)||[];
     const wts=wtByProject.get(pid)||[];
-    // phases -> tasks (each task chip navigates to its spawned worktree if one exists)
+    // phases -> tasks (each task chip shows its owned/read paths and navigates to its spawned worktree if one exists)
     const phaseBlocks = phs.map(ph=>{
       const tks=tasksByPhase.get(String(ph.id))||[];
       const taskChips = tks.map(t=>{
-        const label='#'+t.id+' '+(t.name||'').slice(0,30)+' · '+t.status;
+        const tgs=targetsByTask.get(String(t.id))||[];
+        const owns=tgs.filter(x=>x.ownership==='owns').map(x=>x.path), reads=tgs.filter(x=>x.ownership!=='owns').map(x=>x.path);
+        const seg=[]; if(owns.length) seg.push('owns '+owns.join(', ')); if(reads.length) seg.push('reads '+reads.join(', '));
+        const label='#'+t.id+' '+(t.name||'').slice(0,26)+' · '+t.status+(seg.length?' — '+seg.join('; '):'');
         return (has(t.worktree)&&IX.worktree.has(t.worktree)) ? chip('worktree',t.worktree,label,t.track) : `<span class="chip dead">${esc(label)}</span>`;
       }).join('');
       return chipRow(`Phase ${esc(ph.position)} · ${esc(ph.name)} (${esc(ph.status)}) — tasks`, taskChips);

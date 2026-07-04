@@ -1661,13 +1661,18 @@ Describe 'monitor project awareness' {
         $db = New-TempDb
         & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
         & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        # a 'done' project (id 2) EXCLUDED from the Open-projects list but linked to the worktree, so its slug can
+        # appear ONLY via the worktree-row project column — isolating that column from the section.
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('archived-x','Archived','done');" | Out-Null
+        # a 'done' project linked to nothing — must never appear anywhere.
         & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('done-one','Done One','done');" | Out-Null
-        & $script:rc register -DbPath $db -Worktree 'task-1-x' -WType solver -Branch 'feat/task-1-x' -Project 1 | Out-Null
+        & $script:rc register -DbPath $db -Worktree 'task-1-x' -WType solver -Branch 'feat/task-1-x' -Project 2 | Out-Null
         $out = (& $script:rc monitor -DbPath $db 6>&1) -join "`n"
         $out | Should -Match 'Open projects'
-        $out | Should -Match 'neon'
-        $out | Should -Match 'Scaffold'
-        $out | Should -Not -Match 'done-one'
+        $out | Should -Match 'neon'          # the open project is listed in the section
+        $out | Should -Match 'Scaffold'      # its current (gated) phase
+        $out | Should -Match 'archived-x'    # ONLY reachable via the worktree-row project column (done -> not in the section)
+        $out | Should -Not -Match 'done-one' # a done project linked to nothing never appears
     }
 }
 
@@ -1761,6 +1766,17 @@ Describe 'ledger-explorer project entity' {
         $txt | Should -Match "'projects'"
         $txt | Should -Match 'DETAIL\.project|project\(r\)'
         $txt | Should -Match '"project"\s*:\s*"?1'
+        # the whole embedded explorer <script> must be valid JS: the generator only string-substitutes,
+        # so a syntax error in any renderer (e.g. DETAIL.project) would otherwise ship silently.
+        if (Get-Command node -ErrorAction SilentlyContinue) {
+            $js = [regex]::Match($txt, '(?s)<script>(.*?)</script>').Groups[1].Value
+            $jsFile = Join-Path $TestDrive 'expl-script.js'
+            [System.IO.File]::WriteAllText($jsFile, $js, (New-Object System.Text.UTF8Encoding($false)))
+            & node --check $jsFile 2>&1 | Out-Null
+            $LASTEXITCODE | Should -Be 0 -Because 'the embedded explorer <script> must parse as valid JavaScript'
+        } else {
+            Write-Warning 'node not found; skipped embedded-script syntax check'
+        }
     }
 }
 
