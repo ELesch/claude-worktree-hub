@@ -70,6 +70,8 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── hub-checks.ps1           <- shared readiness-check library (single source of truth for "ready")
 ├── new-worktree.ps1         <- helper: provision a worktree (use -Issue <N> for issue work)
 ├── new-batch.ps1            <- helper: PLAN-AND-FIRE a batch — compose a wave, preview, fire the fleet (one worktree per set)
+├── new-project.ps1          <- helper: stand up a PROJECT — create the ledger project + launch a GATED planner worktree (plans into the ledger, stops at the plan gate); -NewRepo bootstraps a brand-new repo+deployment first
+├── fire-phase.ps1           <- helper: FIRE a project phase — one worktree per ledger-staged task (preview by default; -Fire to launch), the project-lane sibling of new-batch.ps1
 ├── remove-worktree.ps1      <- helper: tear a worktree down (worktree + branch only; leaves window + folder)
 ├── retire-worktree.ps1      <- helper: FULLY retire finished worktree(s) (kill terminal + remove + rm -rf + branch + prune)
 ├── cleanup-worktree-processes.ps1 <- helper: COMPLETE sweep of processes left by CLOSED worktrees (dry-run default; -Execute)
@@ -79,6 +81,7 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── handoff.ps1              <- helper: after the gate, hand a planner off to a FRESH executor session (resets context)
 ├── new-recon.ps1            <- helper: create + launch a READ-ONLY recon (discovery) worktree (proposes/files issues)
 ├── launch-recon-fleet.ps1   <- helper: launch a FLEET of recon worktrees (one per surface) for a token burst
+├── product.ps1              <- helper: view / append the product brief (PRODUCT.md) that the hub-product-* & hub-principal experts ground their advice in
 ├── review-coverage.ps1      <- helper: SQLite coverage ledger (topics/findings/activity) + scheduler
 ├── ledger-to-html.ps1       <- helper: render the OPEN ledger items (issues/findings/recs/worktrees) to ONE self-contained HTML dashboard + open in Chrome
 ├── ledger-explorer.ps1      <- helper: render the ENTIRE ledger (all tables) to ONE interactive offline HTML explorer (per-entity faceted views + a click-to-traverse detail drawer; Overview IMPACT band + per-issue JOURNEY) + open in Chrome
@@ -90,6 +93,8 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── agent-*\                 <- one isolated worktree per parallel task (created on demand)
 ├── issue-<N>-*\             <- issue worktree; also contains ISSUE.md + issue-assets\ (git-excluded)
 ├── cluster-<lowest>-*\      <- grouped wave: one worktree owning several approved issues (ISSUE-<n>.md per member + ISSUES.md)
+├── planner-<slug>\          <- gated PLANNER worktree: writes the spec+plan+phases+tasks into the ledger, stops at the plan gate (no product code; the plan/<slug> branch is scratch)
+├── task-<TID>-*\            <- project TASK worktree; carries TASK.md (brief + owned/read paths, git-excluded); one PR to the default branch, no Fixes # line
 ├── recon-<surface>\         <- read-only recon (discovery) worktree; proposes issues, files on approval
 └── <parent>--<piece>\       <- child worktree spawned by a complex parent (branch off parent)
 ```
