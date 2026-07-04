@@ -1740,3 +1740,26 @@ Describe 'ledger-to-html project section' {
         $txt | Should -Match '"project"\s*:\s*"neon"'
     }
 }
+
+Describe 'ledger-explorer project entity' {
+    BeforeAll { $script:expl = $PSCommandPath.Replace('review-coverage.Tests.ps1','ledger-explorer.ps1') }
+    It 'embeds project/phase/task/task_target data, wires the entity, and links a worktree to its project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status,worktree) VALUES(1,1,'toolchain','pr-open','task-1-toolchain');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns');" | Out-Null
+        & sqlite3 $db "INSERT INTO worktree(name,wtype,status,project) VALUES('task-1-toolchain','solver','pr-open',1);" | Out-Null
+        $html = Join-Path $TestDrive 'expl-proj.html'
+        & $script:expl -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
+        $txt = Get-Content $html -Raw
+        $txt | Should -Match '"projects"\s*:'
+        $txt | Should -Match '"phases"\s*:'
+        $txt | Should -Match '"tasks"\s*:'
+        $txt | Should -Match '"task_targets"\s*:'
+        $txt | Should -Match 'Neon Snake'
+        $txt | Should -Match "'projects'"
+        $txt | Should -Match 'DETAIL\.project|project\(r\)'
+        $txt | Should -Match '"project"\s*:\s*"?1'
+    }
+}

@@ -116,7 +116,7 @@ FROM recommendation ORDER BY id;
 
 $qWorktrees = Get-Json @"
 SELECT name, COALESCE(wtype,'') AS wtype, COALESCE(issue,'') AS issue, COALESCE(branch,'') AS branch,
-  COALESCE(pr,'') AS pr, status, COALESCE(batch,'') AS batch, COALESCE(note,'') AS note,
+  COALESCE(pr,'') AS pr, status, COALESCE(batch,'') AS batch, COALESCE(project,'') AS project, COALESCE(note,'') AS note,
   substr(COALESCE(created_at,''),1,16) AS created_at, substr(COALESCE(updated_at,''),1,16) AS updated_at,
   CAST((julianday('now')-julianday(updated_at))*1440 AS INT) AS age_min,
   (SELECT count(*) FROM worktree_issue wi WHERE wi.worktree=worktree.name) AS members,
@@ -176,6 +176,34 @@ SELECT id, COALESCE(worktree,'') AS worktree, COALESCE(wtype,'') AS wtype, COALE
 FROM activity ORDER BY at DESC, id DESC;
 "@
 
+$qProjects = Get-Json @"
+SELECT id, slug, COALESCE(name,'') AS name, status, COALESCE(repo_kind,'') AS repo_kind,
+  COALESCE(synopsis,'') AS synopsis, COALESCE(planner_worktree,'') AS planner, COALESCE(intent,'') AS intent,
+  COALESCE(spec,'') AS spec, COALESCE(plan,'') AS plan,
+  substr(COALESCE(created_at,''),1,16) AS created_at, substr(COALESCE(updated_at,''),1,16) AS updated_at,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=project.id) AS phases,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=project.id AND ph.status IN ('merged','done')) AS phases_done,
+  (SELECT count(*) FROM task t WHERE t.project_id=project.id) AS tasks,
+  (SELECT count(*) FROM task t WHERE t.project_id=project.id AND t.status='merged') AS tasks_done
+FROM project ORDER BY id DESC;
+"@
+
+$qPhases = Get-Json @"
+SELECT id, project_id, position, COALESCE(name,'') AS name, status, COALESCE(goal,'') AS goal,
+  (SELECT count(*) FROM task t WHERE t.phase_id=phase.id) AS tasks,
+  (SELECT count(*) FROM task t WHERE t.phase_id=phase.id AND t.status='merged') AS tasks_done
+FROM phase ORDER BY project_id, position;
+"@
+
+$qTasks = Get-Json @"
+SELECT id, project_id, phase_id, COALESCE(name,'') AS name, COALESCE(track,'') AS track, status,
+  COALESCE(worktree,'') AS worktree, COALESCE(branch,'') AS branch, COALESCE(pr,'') AS pr,
+  COALESCE(brief,'') AS brief
+FROM task ORDER BY phase_id, id;
+"@
+
+$qTaskTargets = Get-Json "SELECT task_id, path, COALESCE(ownership,'owns') AS ownership FROM task_target ORDER BY task_id, path;"
+
 # --- assemble the embedded data object ------------------------------------------------
 $dataJson = "{`n" + (@(
         '"issues": ' + $qIssues
@@ -193,6 +221,10 @@ $dataJson = "{`n" + (@(
         '"runs": ' + $qRuns
         '"inventory": ' + $qInventory
         '"activity": ' + $qActivity
+        '"projects": ' + $qProjects
+        '"phases": ' + $qPhases
+        '"tasks": ' + $qTasks
+        '"task_targets": ' + $qTaskTargets
     ) -join ",`n") + "`n}"
 # never let a stray </script> in evidence/detail/note text break the <script> block
 $dataJson = $dataJson.Replace('</', '<\/')
@@ -444,6 +476,7 @@ const IX = {
   run:    new Map(DATA.runs.map(r=>[String(r.id), r])),
   inventory:new Map(DATA.inventory.map(r=>[String(r.id), r])),
   activity:new Map(DATA.activity.map(r=>[String(r.id), r])),
+  project:new Map(DATA.projects.map(r=>[String(r.id), r])),
 };
 const targetsByIssue = new Map();      // num -> [{path,ownership}]
 const ownersByPath   = new Map();      // path -> [num] (ownership='owns')
@@ -485,6 +518,15 @@ const consultByIssue= new Map(); DATA.consults.forEach(c=>{ if(has(c.issue)) (co
 const runByTopic= new Map(); DATA.runs.forEach(r=>{ if(has(r.topic_id)) (runByTopic.get(String(r.topic_id))||runByTopic.set(String(r.topic_id),[]).get(String(r.topic_id))).push(r); });
 const findByRun = new Map(); DATA.findings.forEach(f=>{ if(has(f.run_id)) (findByRun.get(String(f.run_id))||findByRun.set(String(f.run_id),[]).get(String(f.run_id))).push(f); });
 const findByTopic=new Map(); DATA.findings.forEach(f=>{ if(has(f.topic)) (findByTopic.get(f.topic)||findByTopic.set(f.topic,[]).get(f.topic)).push(f); });
+// project tier: project -> phases -> tasks -> (worktrees + owned/read paths)
+const phasesByProject = new Map();  // project id -> [phase] (ordered by position)
+DATA.phases.forEach(ph=>{ (phasesByProject.get(String(ph.project_id))||phasesByProject.set(String(ph.project_id),[]).get(String(ph.project_id))).push(ph); });
+const tasksByPhase = new Map();     // phase id -> [task]
+DATA.tasks.forEach(t=>{ (tasksByPhase.get(String(t.phase_id))||tasksByPhase.set(String(t.phase_id),[]).get(String(t.phase_id))).push(t); });
+const targetsByTask = new Map();    // task id -> [{path,ownership}]
+DATA.task_targets.forEach(tt=>{ (targetsByTask.get(String(tt.task_id))||targetsByTask.set(String(tt.task_id),[]).get(String(tt.task_id))).push(tt); });
+const wtByProject = new Map();      // project id -> [worktree]
+DATA.worktrees.forEach(w=>{ if(has(w.project)) (wtByProject.get(String(w.project))||wtByProject.set(String(w.project),[]).get(String(w.project))).push(w); });
 
 /* ---------- entity configuration ---------- */
 const B_SEV={type:'sev'}, B_ST={type:'status'};
@@ -529,6 +571,14 @@ const ENTITIES = {
       {k:'sets',label:'Sets',type:'num'},{k:'done',label:'Done',type:'num'},
       {k:'created_at',label:'Created',type:'date'},{k:'updated_at',label:'Updated',type:'date'}],
     facets:['status'] },
+  projects: { title:'Projects', icon:'🏗️', key:'id', rows:DATA.projects,
+    open:r=>r.status!=='done'&&r.status!=='aborted',
+    cols:[
+      {k:'slug',label:'Project',type:'title'},{k:'name',label:'Name'},{k:'status',label:'Status',...B_ST},
+      {k:'repo_kind',label:'Repo'},{k:'phases',label:'Phases',type:'num'},{k:'phases_done',label:'Ph✓',type:'num'},
+      {k:'tasks',label:'Tasks',type:'num'},{k:'tasks_done',label:'T✓',type:'num'},
+      {k:'planner',label:'Planner'},{k:'updated_at',label:'Updated',type:'date'}],
+    facets:['status','repo_kind'] },
   topics: { title:'Coverage', icon:'🗺️', key:'id', rows:DATA.topics,
     open:r=>r.enabled==1,
     cols:[
@@ -567,7 +617,7 @@ const ENTITIES = {
       {k:'event',label:'Event',type:'status'},{k:'detail',label:'Detail',type:'clip',wrap:1}],
     facets:['event','wtype','worktree'] },
 };
-const ORDER = ['issues','findings','recommendations','hubfindings','consults','worktrees','batches','topics','runs','inventory','activity'];
+const ORDER = ['projects','issues','findings','recommendations','hubfindings','consults','worktrees','batches','topics','runs','inventory','activity'];
 // precompute injected columns (e.g. issue overlaps) so filter/sort/search see them
 Object.values(ENTITIES).forEach(e=>{ if(e.inject) e.rows.forEach(r=>Object.assign(r, e.inject(r))); });
 
@@ -876,6 +926,7 @@ const DETAIL = {
       + chipRow('Recommendations raised', recs.map(x=>chip('rec',x.id,'#'+x.id+' · '+(x.title||'').slice(0,38),x.severity)).join(''))
       + chipRow('Consults logged', cons.map(c=>chip('consult',c.id,c.expert+(has(c.followed)?' · '+c.followed:''),c.area)).join(''))
       + (has(r.batch)?chipRow('Batch', chip('batch', r.batch, 'batch '+r.batch)):'')
+      + (has(r.project)?chipRow('Project', chip('project', r.project, (IX.project.get(String(r.project))||{}).slug||('project '+r.project))):'')
       + (acts.length?`<div class="dsec"><h4>Activity <span style="color:#c8cdd6">${(actByWt.get(r.name)||[]).length}</span></h4><div class="tl">`+
           acts.map(a=>`<div class="ev"><b>${esc(a.event)}</b>${has(a.detail)?' — '+esc(a.detail):''}<span class="when">${esc(a.at)}</span></div>`).join('')+`</div></div>`:'') };
   },
@@ -890,6 +941,27 @@ const DETAIL = {
       + chipRow('Worktrees (sets)', wts.map(w=>{ const m=memberIssuesByWt.get(w.name)||[];
           return chip('worktree', w.name, w.name+(m.length?' · '+m.length+' issues':(has(w.issue)?' · #'+w.issue:'')), w.status); }).join(''))
       + chipRow('Issues in this batch', issues.map(n=>chip('issue',n,'#'+n+' · '+((IX.issue.get(String(n))||{}).title||'').slice(0,36))).join('')) };
+  },
+  project(r){
+    const pid=String(r.id);
+    const phs=phasesByProject.get(pid)||[];
+    const wts=wtByProject.get(pid)||[];
+    // phases -> tasks (each task chip navigates to its spawned worktree if one exists)
+    const phaseBlocks = phs.map(ph=>{
+      const tks=tasksByPhase.get(String(ph.id))||[];
+      const taskChips = tks.map(t=>{
+        const label='#'+t.id+' '+(t.name||'').slice(0,30)+' · '+t.status;
+        return (has(t.worktree)&&IX.worktree.has(t.worktree)) ? chip('worktree',t.worktree,label,t.track) : `<span class="chip dead">${esc(label)}</span>`;
+      }).join('');
+      return chipRow(`Phase ${esc(ph.position)} · ${esc(ph.name)} (${esc(ph.status)}) — tasks`, taskChips);
+    }).join('');
+    return { kind:'Project', title:`${r.slug} · ${r.name}`,
+      html: fields([
+        ['Status',badge(r.status,'st'),true],['Repo kind',r.repo_kind],['Synopsis',r.synopsis],
+        ['Planner',r.planner],['Phases',`${r.phases_done}/${r.phases} done`],['Tasks',`${r.tasks_done}/${r.tasks} merged`],
+        ['Intent',r.intent],['Created',r.created_at],['Updated',r.updated_at]])
+      + phaseBlocks
+      + chipRow('Worktrees', wts.map(w=>chip('worktree',w.name,w.name,w.status)).join('')) };
   },
   topic(r){
     const runs=runByTopic.get(String(r.id))||[], finds=findByTopic.get(r.subject)||[];
@@ -944,8 +1016,8 @@ const DETAIL = {
   },
 };
 function openEntity(type,key,push=true){
-  const getter={issue:'issue',finding:'finding',rec:'rec',worktree:'worktree',batch:'batch',hubfinding:'hubfinding',consult:'consult',topic:'topic',run:'run',inventory:'inventory',activity:'activity'}[type];
-  const bucket={issue:'issue',finding:'finding',rec:'rec',worktree:'worktree',batch:'batch',hubfinding:'hubfinding',consult:'consult',topic:'topic',run:'run',inventory:'inventory',activity:'activity'}[type];
+  const getter={issue:'issue',finding:'finding',rec:'rec',worktree:'worktree',batch:'batch',hubfinding:'hubfinding',consult:'consult',topic:'topic',run:'run',inventory:'inventory',activity:'activity',project:'project'}[type];
+  const bucket={issue:'issue',finding:'finding',rec:'rec',worktree:'worktree',batch:'batch',hubfinding:'hubfinding',consult:'consult',topic:'topic',run:'run',inventory:'inventory',activity:'activity',project:'project'}[type];
   const row=IX[bucket] && IX[bucket].get(String(key));
   if(!row) return;
   if(push) drawerStack.push({type,key:String(key)});
@@ -965,7 +1037,7 @@ function drawerBack(){ drawerStack.pop(); const top=drawerStack[drawerStack.leng
   if(top) openEntity(top.type, top.key, false); else closeDrawer(); }
 
 // row-click type per view -> drawer type
-const VIEW_TYPE={issues:'issue',findings:'finding',recommendations:'rec',hubfindings:'hubfinding',consults:'consult',worktrees:'worktree',batches:'batch',topics:'topic',runs:'run',inventory:'inventory',activity:'activity'};
+const VIEW_TYPE={projects:'project',issues:'issue',findings:'finding',recommendations:'rec',hubfindings:'hubfinding',consults:'consult',worktrees:'worktree',batches:'batch',topics:'topic',runs:'run',inventory:'inventory',activity:'activity'};
 
 /* ---------- global search ---------- */
 function globalSearch(q){
