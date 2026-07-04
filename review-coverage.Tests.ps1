@@ -1670,3 +1670,27 @@ Describe 'monitor project awareness' {
         $out | Should -Not -Match 'done-one'
     }
 }
+
+Describe 'Get-ImpactMetrics project/phase/task counts' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'counts projects, phases, and tasks with their done/merged subsets' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('a','A','done'),('b','B','in-progress');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'p1','merged'),(1,2,'p2','done'),(2,1,'p3','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t1','merged'),(1,1,'t2','merged'),(2,3,'t3','planned');" | Out-Null
+        $m = Get-ImpactMetrics $db
+        $m.ProjectsTotal | Should -Be 2
+        $m.ProjectsDone  | Should -Be 1
+        $m.PhasesTotal   | Should -Be 3
+        $m.PhasesMerged  | Should -Be 2
+        $m.TasksTotal    | Should -Be 3
+        $m.TasksMerged   | Should -Be 2
+    }
+    It 'returns zeros on a fresh ledger with no projects' {
+        $db = New-TempDb
+        $m = Get-ImpactMetrics $db
+        $m.ProjectsTotal | Should -Be 0
+        $m.PhasesTotal   | Should -Be 0
+        $m.TasksTotal    | Should -Be 0
+    }
+}

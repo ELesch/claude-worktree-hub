@@ -385,6 +385,14 @@ function Get-ImpactMetrics([string]$Db) {
     $topics = & $I "SELECT count(*) FROM topic;"
     $topicsReviewed = & $I "SELECT count(*) FROM topic WHERE last_run_at IS NOT NULL;"
 
+    # --- projects (multi-phase initiatives) ---
+    $projTotal   = & $I "SELECT count(*) FROM project;"
+    $projDone    = & $I "SELECT count(*) FROM project WHERE status='done';"
+    $phaseTotal  = & $I "SELECT count(*) FROM phase;"
+    $phaseMerged = & $I "SELECT count(*) FROM phase WHERE status IN ('merged','done');"
+    $taskTotal   = & $I "SELECT count(*) FROM task;"
+    $taskMerged  = & $I "SELECT count(*) FROM task WHERE status='merged';"
+
     [pscustomobject]@{
         IssuesClosed = $issuesClosed; IssuesShipped = $issuesShipped; PrsMerged = $prsMerged
         WorktreesDone = $wtDone; BatchesRun = $batchesRun; BatchesDone = $batchesDone
@@ -396,6 +404,9 @@ function Get-ImpactMetrics([string]$Db) {
         ConsultsTotal = $consultsTotal; ConsultsOverridden = $consultsOverride
         PeakWave = $peakWave; ParallelSessions = $parallelSessions
         TopicsTotal = $topics; TopicsReviewed = $topicsReviewed
+        ProjectsTotal = $projTotal; ProjectsDone = $projDone
+        PhasesTotal = $phaseTotal; PhasesMerged = $phaseMerged
+        TasksTotal = $taskTotal; TasksMerged = $taskMerged
         CoveragePct = if ($topics) { [int]([math]::Round($topicsReviewed / $topics * 100)) } else { 0 }
     }
 }
