@@ -1403,3 +1403,18 @@ Describe 'Save-TaskBundle (TASK.md)' {
         (Get-Content $p -Raw) | Should -Match 'no brief recorded'
     }
 }
+
+Describe 'new-worktree.ps1 -Task (parse guard; execution is integration-only)' {
+    It 'new-worktree.ps1 parses with no syntax errors after the -Task edits' {
+        $p = $script:rc.Replace('review-coverage.ps1', 'new-worktree.ps1')
+        $errs = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$errs) | Out-Null
+        @($errs).Count | Should -Be 0
+    }
+    It 'declares a -Task parameter and a Get-TaskDetail call' {
+        $p = $script:rc.Replace('review-coverage.ps1', 'new-worktree.ps1')
+        $src = Get-Content $p -Raw
+        $src | Should -Match '\[int\]\$Task'
+        $src | Should -Match 'Get-TaskDetail'
+    }
+}
