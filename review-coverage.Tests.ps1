@@ -1644,8 +1644,13 @@ Describe 'new-project.ps1 create-path guards (real, non-dry-run)' {
     It '-NewRepo declares the deployment stand-up + inner re-dispatch (integration path)' {
         $src = Get-Content $script:np -Raw
         $src | Should -Match 'Resolve-NewRepoSpec'
-        $src | Should -Match 'Invoke-UpdateHub'
+        # #1 (review): capture $Source before dot-sourcing update-hub (whose param() block would else clobber it)
+        $src | Should -Match '\$toolingSource = \$Source'
+        $src | Should -Match 'Invoke-UpdateHub -Source \$toolingSource'
         $src | Should -Match "setup-hub\.ps1'\) -NewRepo"
+        # #2 (review): judge bootstrap success by the deployment artifacts, not setup-hub's global doctor verdict
+        $src | Should -Match '\$setupExit = \$LASTEXITCODE'
+        $src | Should -Match 'did not produce a usable deployment'
         $src | Should -Match "RepoKind = 'new'"
         $src | Should -Match '@inner'
     }

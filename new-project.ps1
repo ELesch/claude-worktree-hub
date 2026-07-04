@@ -19,7 +19,7 @@ param(
     [Parameter(Mandatory)][string]$Name,   # the project's human name (drives the slug)
     [string]$Intent,                        # the one-line "why"
     [string]$Slug,                          # override the derived slug
-    [string]$NewRepo,                       # owner/name to bootstrap a NEW repo (Milestone 4 - guarded)
+    [string]$NewRepo,                       # owner/name to CREATE a new repo + its own sibling hub deployment
     [string]$HubPath,                       # deployment dir for -NewRepo (default: sibling <name>-hub of this hub)
     [string]$Source = 'C:\mydev\claude-worktree-hub',   # tooling source clone overlaid into the new deployment
     [string]$RepoKind = 'existing',         # stamped on the project row; the -NewRepo re-dispatch passes 'new'
@@ -52,13 +52,25 @@ if ($NewRepo) {
         Write-Host "`n(dry-run - nothing created. Re-run without -DryRun to bootstrap the repo + deployment.)" -ForegroundColor Cyan
         return
     }
-    # 1. stand up the deployment dir + tooling (reuse update-hub's tested overlay; its main() is guarded off when dot-sourced)
+    # 1. stand up the deployment dir + tooling (reuse update-hub's tested overlay; its main() is guarded off when
+    #    dot-sourced). Capture $Source FIRST: dot-sourcing update-hub re-runs its own param() block in THIS scope,
+    #    which would otherwise reset $Source to update-hub's default and silently void the -Source override.
+    $toolingSource = $Source
     New-Item -ItemType Directory -Force -Path $spec.HubPath | Out-Null
     . (Join-Path $PSScriptRoot 'update-hub.ps1')
-    Invoke-UpdateHub -Source $Source -Target $spec.HubPath
-    # 2. bootstrap the repo + deployment (creates the GH repo, bare clone, hub.config.json, ledger, PRODUCT.md)
+    Invoke-UpdateHub -Source $toolingSource -Target $spec.HubPath
+    # 2. bootstrap the repo + deployment (creates the GH repo, bare clone, hub.config.json, ledger, PRODUCT.md).
+    #    setup-hub EXITs with the doctor's GLOBAL readiness verdict (0 ready / 1 any blocker) - a non-bootstrap
+    #    blocker (base-worktree upstream, a stray prereq) can make it 1 even when the repo+deployment were created
+    #    fine. Judge success by the concrete artifacts (.bare + ledger), not that verdict; only a MISSING deployment
+    #    is fatal here (and recovery is to finish inside the new hub, so name that command in the error).
     & (Join-Path $spec.HubPath 'setup-hub.ps1') -NewRepo $spec.Repo -Yes
-    if ($LASTEXITCODE) { throw "setup-hub -NewRepo failed in $($spec.HubPath) (exit $LASTEXITCODE)." }
+    $setupExit = $LASTEXITCODE
+    $innerDb = Join-Path $spec.HubPath '.review\coverage.db'
+    if (-not (Test-Path (Join-Path $spec.HubPath '.bare')) -or -not (Test-Path $innerDb)) {
+        throw "bootstrap did not produce a usable deployment at $($spec.HubPath) (setup-hub exit $setupExit; .bare or ledger missing). Fix the blockers it reported, then run inside it:  new-project.ps1 -Name '$Name' -RepoKind new"
+    }
+    if ($setupExit) { Write-Host "  note: setup-hub reported blockers (exit $setupExit) but the deployment exists; continuing. Run hub-doctor.ps1 in $($spec.HubPath) to review." -ForegroundColor Yellow }
     # 3. run the project + planner INSIDE the new deployment (repo_kind=new steers the planner to architect-from-scratch)
     $inner = @{ Name = $Name; RepoKind = 'new' }
     if ($Intent)      { $inner.Intent = $Intent }
