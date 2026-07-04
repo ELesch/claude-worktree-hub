@@ -422,6 +422,13 @@ $template = @'
   .tl .ev{position:relative;padding:4px 0;font-size:12.5px}
   .tl .ev::before{content:"";position:absolute;left:-19px;top:9px;width:8px;height:8px;border-radius:50%;background:var(--accent);border:2px solid #fff}
   .tl .ev .when{color:var(--muted);font-size:11px;margin-left:8px}
+  .md{font-size:13px;line-height:1.5;color:#33405a}
+  .md h1,.md h2,.md h3,.md h4{margin:.6em 0 .3em;color:#1c2330;line-height:1.25}
+  .md h1{font-size:16px}.md h2{font-size:14.5px}.md h3{font-size:13.5px}.md h4{font-size:12.5px}
+  .md p{margin:.4em 0}.md ul{margin:.3em 0 .3em 1.1em;padding:0}.md li{margin:.15em 0}
+  .md code{background:#eef1f6;border-radius:4px;padding:0 4px;font-size:12px}
+  .md pre{background:#f4f6fa;border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto}
+  .md pre code{background:none;padding:0}
   .longtext{white-space:pre-wrap;background:#f8fafc;border:1px solid var(--line2);border-radius:8px;padding:10px 12px;
     font-size:12.5px;color:#33405a;max-height:280px;overflow:auto}
   footer{grid-column:1/3;display:none}
@@ -833,6 +840,27 @@ function renderOverview(){
 }
 
 /* ---------- detail drawer ---------- */
+/* __MDLITE_START__ */
+function mdLite(src){
+  const esc=s=>String(s==null?'':s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const inl=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+  const lines=String(src==null?'':src).split(/\r?\n/); const out=[]; let inUl=false, inCode=false, buf=[];
+  const flushP=()=>{ if(buf.length){ out.push('<p>'+buf.join(' ')+'</p>'); buf=[]; } };
+  const closeUl=()=>{ if(inUl){ out.push('</ul>'); inUl=false; } };
+  for(const ln of lines){
+    if(/^```/.test(ln)){ if(inCode){ out.push('</code></pre>'); inCode=false; } else { flushP(); closeUl(); out.push('<pre><code>'); inCode=true; } continue; }
+    if(inCode){ out.push(esc(ln)); continue; }
+    const h=ln.match(/^(#{1,4})\s+(.*)$/);
+    if(h){ flushP(); closeUl(); out.push('<h'+h[1].length+'>'+inl(h[2])+'</h'+h[1].length+'>'); continue; }
+    const li=ln.match(/^\s*[-*]\s+(.*)$/);
+    if(li){ flushP(); if(!inUl){ out.push('<ul>'); inUl=true; } out.push('<li>'+inl(li[1])+'</li>'); continue; }
+    if(/^\s*$/.test(ln)){ flushP(); closeUl(); continue; }
+    buf.push(inl(ln));
+  }
+  flushP(); closeUl(); if(inCode){ out.push('</code></pre>'); }
+  return out.join('');
+}
+/* __MDLITE_END__ */
 function fields(pairs){ return `<div class="fields">`+pairs.filter(p=>has(p[1])||p[2]).map(p=>
   `<div class="fk">${esc(p[0])}</div><div class="fv ${p[3]||''}">${p[2]?p[1]:esc(p[1])||'<span class=muted>·</span>'}</div>`).join('')+`</div>`; }
 function chip(type,key,label,kind){ const exists=IX[type]&&IX[type].has(String(key));
@@ -955,13 +983,20 @@ const DETAIL = {
       }).join('');
       return chipRow(`Phase ${esc(ph.position)} · ${esc(ph.name)} (${esc(ph.status)}) — tasks`, taskChips);
     }).join('');
+    // phase JOURNEY: pending -> gated -> active -> merged -> done, with per-phase task counts
+    const journey = phs.length ? `<div class="dsec"><h4>Phase journey <span style="color:#c8cdd6">${phs.length}</span></h4><div class="tl">`+
+      phs.map(ph=>{ const tks=tasksByPhase.get(String(ph.id))||[]; const merged=tks.filter(t=>t.status==='merged').length;
+        return `<div class="ev"><b>P${esc(ph.position)} · ${esc(ph.name)}</b> <span class="badge st-${slug(ph.status)}">${esc(ph.status)}</span>${has(ph.goal)?' — '+esc(ph.goal):''}<span class="kk" style="color:#8a94a4"> · ${tks.length} task(s), ${merged} merged</span></div>`; }).join('')+`</div></div>` : '';
     return { kind:'Project', title:`${r.slug} · ${r.name}`,
       html: fields([
         ['Status',badge(r.status,'st'),true],['Repo kind',r.repo_kind],['Synopsis',r.synopsis],
         ['Planner',r.planner],['Phases',`${r.phases_done}/${r.phases} done`],['Tasks',`${r.tasks_done}/${r.tasks} merged`],
         ['Intent',r.intent],['Created',r.created_at],['Updated',r.updated_at]])
+      + journey
       + phaseBlocks
-      + chipRow('Worktrees', wts.map(w=>chip('worktree',w.name,w.name,w.status)).join('')) };
+      + chipRow('Worktrees', wts.map(w=>chip('worktree',w.name,w.name,w.status)).join(''))
+      + (has(r.spec)?`<div class="dsec"><h4>Spec</h4><div class="md">${mdLite(r.spec)}</div></div>`:'')
+      + (has(r.plan)?`<div class="dsec"><h4>Plan</h4><div class="md">${mdLite(r.plan)}</div></div>`:'') };
   },
   topic(r){
     const runs=runByTopic.get(String(r.id))||[], finds=findByTopic.get(r.subject)||[];

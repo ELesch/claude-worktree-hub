@@ -1763,3 +1763,40 @@ Describe 'ledger-explorer project entity' {
         $txt | Should -Match '"project"\s*:\s*"?1'
     }
 }
+
+Describe 'ledger-explorer project journey + spec/plan markdown' {
+    BeforeAll { $script:expl = $PSCommandPath.Replace('review-coverage.Tests.ps1','ledger-explorer.ps1') }
+    It 'embeds the spec payload + journey/mdLite renderers and (in node) renders markdown headings/bold/lists' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated'),(1,2,'Play','pending');" | Out-Null
+        $f = Join-Path $TestDrive 'spec.md'
+        Set-Content -Path $f -Value "# Goal`n`nShip **it**.`n- one`n- two"
+        & $script:rc project set-spec -DbPath $db -Slug 'neon' -File $f | Out-Null
+        $html = Join-Path $TestDrive 'expl-md.html'
+        & $script:expl -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
+        $txt = Get-Content $html -Raw
+        $txt | Should -Match 'Phase journey'
+        $txt | Should -Match 'function mdLite'
+        $txt | Should -Match '# Goal'
+
+        if (Get-Command node -ErrorAction SilentlyContinue) {
+            $js = [regex]::Match($txt, '(?s)<script>(.*?)</script>').Groups[1].Value
+            $s = $js.IndexOf('/* __MDLITE_START__ */'); $e = $js.IndexOf('/* __MDLITE_END__ */')
+            $s | Should -BeGreaterThan 0 -Because 'the mdLite start marker must exist'
+            $e | Should -BeGreaterThan $s -Because 'the mdLite end marker must follow the start'
+            $fn = $js.Substring($s, $e - $s)
+            $harness = $fn + "`nconsole.log(mdLite('# Goal\n\nShip **it**.\n- one\n- two'));"
+            $jsFile = Join-Path $TestDrive 'md-harness.js'
+            [System.IO.File]::WriteAllText($jsFile, $harness, (New-Object System.Text.UTF8Encoding($false)))
+            $out = (& node $jsFile 2>&1) -join "`n"
+            $LASTEXITCODE | Should -Be 0 -Because "node should evaluate mdLite: $out"
+            $out | Should -Match '<h1>Goal</h1>'
+            $out | Should -Match '<b>it</b>'
+            $out | Should -Match '<li>one</li>'
+            $out | Should -Match '<li>two</li>'
+        } else {
+            Write-Warning 'node not found; skipped mdLite behavioral render (spec payload + renderer presence still asserted)'
+        }
+    }
+}
