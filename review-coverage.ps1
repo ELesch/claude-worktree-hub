@@ -480,10 +480,21 @@ SELECT name, wtype AS type,
   CAST((julianday('now')-julianday(updated_at))*1440 AS INT) AS upd_min,
   (SELECT count(DISTINCT t.path) FROM issue_target t WHERE t.ownership='owns' AND t.issue_number IN (
      SELECT worktree.issue UNION SELECT wi.issue_number FROM worktree_issue wi WHERE wi.worktree=worktree.name)) AS owns,
-  (SELECT count(*) FROM recommendation r WHERE r.worktree=worktree.name AND r.status='proposed') AS recs
+  (SELECT count(*) FROM recommendation r WHERE r.worktree=worktree.name AND r.status='proposed') AS recs,
+  COALESCE((SELECT slug FROM project WHERE id=worktree.project),'') AS project
 FROM worktree
 ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'failed' THEN 1 WHEN 'spec-gate' THEN 2 WHEN 'working' THEN 3
   WHEN 'pr-open' THEN 4 WHEN 'merged' THEN 5 ELSE 6 END, updated_at DESC;
+"@
+        Write-Host "`n=== Open projects (multi-phase initiatives) ===" -ForegroundColor Cyan
+        Query @"
+SELECT p.slug, p.status,
+  COALESCE((SELECT ph.position||' · '||ph.name FROM phase ph WHERE ph.project_id=p.id AND ph.status IN ('gated','active') ORDER BY ph.position LIMIT 1),'-') AS cur_phase,
+  (SELECT count(*) FROM phase ph WHERE ph.project_id=p.id AND ph.status IN ('merged','done'))||'/'||(SELECT count(*) FROM phase ph WHERE ph.project_id=p.id) AS phases,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id AND t.status='in-progress') AS active,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id AND t.status='pr-open') AS pr_open,
+  (SELECT count(*) FROM task t WHERE t.project_id=p.id AND t.status='merged') AS merged
+FROM project p WHERE p.status IN ('planning','plan-gate','approved','in-progress') ORDER BY p.id DESC LIMIT $N;
 "@
         Write-Host "`n=== Batches (open: in-process) ===" -ForegroundColor Cyan
         Query @"

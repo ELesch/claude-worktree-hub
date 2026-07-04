@@ -1655,3 +1655,18 @@ Describe 'new-project.ps1 create-path guards (real, non-dry-run)' {
         $src | Should -Match '@inner'
     }
 }
+
+Describe 'monitor project awareness' {
+    It 'shows an Open projects section, the current phase, and the project slug on a worktree row' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('done-one','Done One','done');" | Out-Null
+        & $script:rc register -DbPath $db -Worktree 'task-1-x' -WType solver -Branch 'feat/task-1-x' -Project 1 | Out-Null
+        $out = (& $script:rc monitor -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'Open projects'
+        $out | Should -Match 'neon'
+        $out | Should -Match 'Scaffold'
+        $out | Should -Not -Match 'done-one'
+    }
+}
