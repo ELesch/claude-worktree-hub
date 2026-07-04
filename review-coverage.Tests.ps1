@@ -1507,3 +1507,31 @@ Describe 'fire-phase fire guards' {
         (& sqlite3 $db "SELECT count(*) FROM worktree;") | Should -Be '0'
     }
 }
+
+Describe 'New-TaskSeedPrompt (project task-solver prompt, in hub-lib)' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'renders the task identity, owned files, ledger pointer, and PR rule' {
+        $cmd = [pscustomobject]@{ Task = 7; TaskName = 'render loop'; Owns = @('src/render.ts', 'src/game.ts'); Name = 'task-7-render-loop'; Branch = 'feat/task-7-render-loop' }
+        $proj = [pscustomobject]@{ Name = 'Neon Snake'; Slug = 'neon' }
+        $p = New-TaskSeedPrompt $cmd $proj 2 'me/neon' 'C:\hub' 'main'
+        $p | Should -Match '@WORKTREE.md'
+        $p | Should -Match '@TASK.md'
+        $p | Should -Match 'task-solver for TASK #7'
+        $p | Should -Match 'src/render\.ts, src/game\.ts'
+        $p | Should -Match 'task set -Id 7 -Status pr-open'
+        $p | Should -Match 'base main'
+        $p | Should -Match 'project plan -Slug neon'
+    }
+    It 'tells a task-solver to SKIP the necessity gate and add no Fixes line (ledger task, not an issue)' {
+        $cmd = [pscustomobject]@{ Task = 3; TaskName = 't'; Owns = @('a.ts'); Name = 'task-3-t'; Branch = 'feat/task-3-t' }
+        $proj = [pscustomobject]@{ Name = 'P'; Slug = 'p' }
+        $p = New-TaskSeedPrompt $cmd $proj 1 'me/p' 'C:\hub' 'main'
+        $p | Should -Match 'SKIP the stage-one'
+        $p | Should -Match "no 'Fixes #'"
+    }
+    It 'falls back to (see TASK.md) when no owned paths are supplied' {
+        $cmd = [pscustomobject]@{ Task = 1; TaskName = 't'; Owns = @(); Name = 'task-1-t'; Branch = 'feat/task-1-t' }
+        $proj = [pscustomobject]@{ Name = 'P'; Slug = 'p' }
+        (New-TaskSeedPrompt $cmd $proj 1 'me/p' 'C:\hub' 'main') | Should -Match 'see TASK.md'
+    }
+}

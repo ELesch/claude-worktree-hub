@@ -2,7 +2,7 @@
   hub-lib.ps1 - shared helpers for the claude-worktree-hub.
   Dot-source it:  . "$PSScriptRoot\hub-lib.ps1"
   Functions: ConvertTo-Slug, Get-IssueAttachmentUrls, Save-IssueImages,
-             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Add-HubExclude, Copy-HubExperts
+             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Add-HubExclude, Copy-HubExperts
   Requires $HubConfig in scope: dot-source hub-config.ps1 before hub-lib.ps1.
 #>
 
@@ -258,6 +258,41 @@ function Save-TaskBundle {
     $taskMd = Join-Path $Dest "TASK.md"
     [System.IO.File]::WriteAllText($taskMd, ($lines -join $nl), (New-Object System.Text.UTF8Encoding($false)))
     return $taskMd
+}
+
+function New-TaskSeedPrompt($Cmd, $Proj, $PhasePos, $Repo, $Hub, $DefaultBranch) {
+    # The canonical PROJECT task-solver seed prompt (design §12). A task is LEDGER-NATIVE (no GitHub issue) and
+    # its necessity was already decided at the project plan gate, so — unlike an issue solver — it runs NO
+    # stage-one necessity gate and puts NO 'Fixes #' in the PR. Pure/string-only so it is unit-testable;
+    # emitted into the launcher by fire-phase.ps1. $Cmd = a Get-PhaseFireCommands row (.Task .TaskName .Owns
+    # .Name .Branch); $Proj = the project object (.Name .Slug).
+    $owns = if (@($Cmd.Owns).Count) { ($Cmd.Owns -join ', ') } else { '(see TASK.md)' }
+    return @"
+@WORKTREE.md
+@TASK.md
+
+You are the autonomous task-solver for TASK #$($Cmd.Task) "$($Cmd.TaskName)" - project "$($Proj.Name)" (slug $($Proj.Slug)), phase $PhasePos (repo $Repo).
+Worktree: $($Cmd.Name)   Branch: $($Cmd.Branch)
+
+WORKTREE.md is your operating manual; TASK.md is your brief (both force-included above). You OWN exactly these
+files: $owns. Do NOT edit files owned by a sibling task in this phase. The full project design is in the ledger:
+    & "$Hub\review-coverage.ps1" project plan -Slug $($Proj.Slug)
+
+This is a PROJECT TASK, not a GitHub issue: its necessity was decided at the plan gate, so SKIP the stage-one
+product-necessity gate (WORKTREE.md §6a), and there is no issue to close - add NO 'Fixes #' line to the PR.
+
+Implement per repo conventions - research the root cause, follow existing patterns, write clean maintainable
+code, and surface problems honestly; never paper over failures. Prove it works with a test that fails without
+your change and passes with it. Then run the STAGE-TWO pre-PR output-review gate (WORKTREE.md §6b): get an
+independent hub-reviewer review of your diff, resolve what it raises, and re-verify.
+
+Open a PR (base $DefaultBranch); do NOT merge. Record progress on the ledger:
+    & "$Hub\review-coverage.ps1" task set -Id $($Cmd.Task) -Status pr-open -Pr <PR#>
+    & "$Hub\review-coverage.ps1" progress -Worktree $($Cmd.Name) -Status pr-open -Pr <PR#>
+Finish with a completion report (format-report.ps1) and record any out-of-scope finds via recommend.
+
+Begin.
+"@
 }
 
 function Copy-HubExperts {
