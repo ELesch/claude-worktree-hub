@@ -1280,3 +1280,27 @@ Describe 'ledger-lib Get-PhaseFirePlan' {
         (Get-PhaseFirePlan $db 'ghost' 0 @() @()) | Should -Be $null
     }
 }
+
+Describe 'ledger-lib Get-PhaseFireCommands' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'builds -Task provision + -Project register splats per fireable task' {
+        $tasks = @(
+            [pscustomobject]@{ Id = 1; Name = 'toolchain'; Owns = @('package.json') },
+            [pscustomobject]@{ Id = 2; Name = 'render loop'; Owns = @('src/render.ts') }
+        )
+        $names = @{ 1 = @{ Name = 'task-1-toolchain'; Branch = 'feat/task-1-toolchain' }; 2 = @{ Name = 'task-2-render-loop'; Branch = 'feat/task-2-render-loop' } }
+        $c = Get-PhaseFireCommands -Tasks $tasks -NameMap $names -ProjectId 7
+        @($c).Count | Should -Be 2
+        $c[0].Task | Should -Be 1
+        $c[0].TaskName | Should -Be 'toolchain'
+        $c[0].Name | Should -Be 'task-1-toolchain'
+        $c[0].Provision.Task | Should -Be 1
+        $c[0].Provision.Name | Should -Be 'task-1-toolchain'
+        $c[0].Provision.Install | Should -BeTrue
+        $c[0].Register.Worktree | Should -Be 'task-1-toolchain'
+        $c[0].Register.WType | Should -Be 'solver'
+        $c[0].Register.Branch | Should -Be 'feat/task-1-toolchain'
+        $c[0].Register.Project | Should -Be 7
+        ($c[1].Owns -join ',') | Should -Be 'src/render.ts'
+    }
+}

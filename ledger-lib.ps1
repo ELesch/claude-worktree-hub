@@ -320,6 +320,21 @@ function Get-PhaseFirePlan([string]$Db, [string]$Slug, [int]$Position, [int[]]$O
     [pscustomobject]@{ Project = $proj; Phase = $phase; Fireable = @($fireable); Skipped = @($skipped); Collisions = @($collisions); Gate = $gate }
 }
 
+# Pure: given fireable task objects + a resolved name-map (taskId -> @{Name;Branch}) + the project id, return
+# per-task SPLAT-READY hashtables for new-worktree.ps1 (-Task <id>) and review-coverage.ps1 register (-Project).
+# Mirrors Get-BatchFirePlan; lets the exact fire command list be asserted in tests without launching a window.
+function Get-PhaseFireCommands {
+    param([Parameter(Mandatory)]$Tasks, [Parameter(Mandatory)][hashtable]$NameMap, [int]$ProjectId)
+    $out = [System.Collections.Generic.List[object]]::new()
+    foreach ($t in @($Tasks)) {
+        $nm = $NameMap[$t.Id]
+        $prov = @{ Task = [int]$t.Id; Name = $nm.Name; Install = $true }
+        $reg = @{ Worktree = $nm.Name; WType = 'solver'; Branch = $nm.Branch; Project = $ProjectId }
+        $out.Add([pscustomobject]@{ Task = [int]$t.Id; TaskName = $t.Name; Name = $nm.Name; Branch = $nm.Branch; Owns = @($t.Owns); Provision = $prov; Register = $reg })
+    }
+    @($out)
+}
+
 # Read-only: synthesize the hub's VALUE/impact from the ledger — what it SHIPPED, the quality it CAUGHT,
 # the work it AVOIDED, the PARALLELISM it gained, and coverage. Returns a flat pscustomobject; rendered by
 # 'review-coverage.ps1 impact' and reused by hub-digest.ps1. Every field is a plain count (0 when empty).
