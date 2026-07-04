@@ -8,12 +8,14 @@
   (4) env scaffold, (5) ledger init+seed, (6) final readiness report.
 .EXAMPLE
   .\setup-hub.ps1
-  .\setup-hub.ps1 -CloneUrl https://github.com/acme/widgets.git
+  .\setup-hub.ps1 -CloneUrl https://github.com/acme/widgets.git    # existing repo
+  .\setup-hub.ps1 -NewRepo acme/widgets                            # CREATE a new private repo, then set the hub up
   .\setup-hub.ps1 -DryRun
 #>
 [CmdletBinding()]
 param(
     [string]$CloneUrl,       # used for the bootstrap phase on a fresh hub
+    [string]$NewRepo,        # owner/name to CREATE a new repo, then bootstrap it (delegates to init-hub -NewRepo)
     [switch]$DryRun,         # show intended actions, change nothing
     [switch]$Yes             # accept the safe default for every prompt (non-interactive)
 )
@@ -86,6 +88,12 @@ function Invoke-BootstrapPhase {
             Write-Note "Cannot bootstrap yet: '$tool' is not on PATH. Install it (see Phase 1) and re-run .\setup-hub.ps1."
             return
         }
+    }
+    if ($NewRepo) {
+        Write-Note ("{0}Running init-hub.ps1 -NewRepo {1} (creates the GitHub repo, then bootstraps this hub)" -f `
+            $(if ($DryRun) { '(dry-run) would: ' } else { '' }), $NewRepo)
+        if (-not $DryRun) { & (Join-Path $Hub 'init-hub.ps1') -NewRepo $NewRepo }
+        return
     }
     $url = $CloneUrl
     if (-not $url) {
