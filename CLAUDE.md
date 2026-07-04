@@ -277,6 +277,56 @@ a wave, **`new-batch.ps1`** persists and fires it:
   lists the batch's worktrees and their member issues; the explorer + dashboard have a Batch view/column.
 - **Lifecycle:** `in-process → merged → retired | aborted`, set with `review-coverage.ps1 batch set -Id N -Status …`.
 
+### Project lane: multi-phase initiatives (project → phase → task)
+
+The **project lane** is the hub's top planning tier — a **parallel lane to the issue/batch lanes** (not a
+wrapper) for work too big or too coherent to run as discrete backlog items: **highly complex / wide-blast-radius
+initiatives** and **building a new app from scratch**. Where the issue lane deploys *individual* approved issues
+and a batch fires a *wave* of them, a **project** stages one initiative as an ordered set of **phases**, each a
+file-disjoint set of **tasks**, and fires it **one phase at a time** — with everything (spec, plan, phases,
+tasks, owned paths) persisted in the ledger.
+
+**The model.** `project → phase → task → worktree`. A project has ordered **phases** (linear by position); a
+phase has **tasks** made **file-disjoint by construction**; each task becomes **one worktree → one PR**. The
+`spec`/`plan` live as TEXT on the project row (single source of truth), so the whole initiative is readable from
+the CLI (`project show` / `project plan`) and the explorer.
+
+**The rhythm** (drivers: `new-project.ps1`, `fire-phase.ps1`; CLI: `review-coverage.ps1 project|phase|task`):
+
+1. **Stand up** — `.\new-project.ps1 -Name '<initiative>' -Intent '<why>'` creates the project row and launches
+   a **gated PLANNER worktree** (`planner-<slug>`). `-NewRepo owner/name` first bootstraps a brand-new repo +
+   its own hub deployment, then plans inside it.
+2. **Plan (gated)** — the planner confirms necessity (`hub-principal`), researches (existing repo) or architects
+   from `PRODUCT.md` (new repo), and **stages the spec + plan + phases + tasks INTO the ledger** (`project
+   set-spec/set-plan`, `phase add`, `task add`, `task target`). It **owns the guarantee that a phase's tasks are
+   file-disjoint** (the hub runs no overlap engine — `fire-phase` only warns). It writes **no product code**,
+   opens **no PR**, and **STOPS at the plan gate**.
+3. **Approve (the PLAN GATE — human checkpoint)** — review the staged plan (`project show -Slug <s>` / `project
+   plan -Slug <s>`), then `project approve -Slug <s>` (transitions `plan-gate → approved` and gates phase 1). No
+   phase fires until the project is `approved`.
+4. **Fire a phase** — `.\fire-phase.ps1 -Project <s>` previews the gated phase (read-only); `-Fire -Yes`
+   provisions **one worktree per task** (`task-<TID>-*`, via `new-worktree.ps1 -Task`) and launches each with the
+   **task-solver prompt**. Task-solvers skip the stage-one necessity gate (decided at the plan gate) and add no
+   `Fixes #` line; each still runs the stage-two pre-PR review and opens its own PR.
+5. **Merge → advance** — merge each task PR (the usual **merge → migrate**), then `task set -Id <TID> -Status
+   merged`. When the phase's **last** task merges, `phase set -Id <phaseId> -Status merged` then **`phase advance
+   -Slug <s>`** (the **PHASE GATE**) marks it done and gates the next phase — which `fire-phase` then fires. The
+   last phase advancing flips the project `done`.
+
+**Two hard gates** bracket every phase: the **plan gate** (`project approve` — nothing fires until the project is
+approved) and the **phase gate** (`phase advance` — phase N+1 can't fire until phase N is `merged`; `-Force`
+overrides, emergencies only). Both are enforced in `fire-phase.ps1` and `new-worktree.ps1 -Task`.
+
+**When to reach for it.** Use a project when one **coherent initiative** needs staged, gated, multi-wave
+execution (or a **brand-new app**); use the **issue/batch lanes** for discrete, independently-shippable backlog
+items. The lanes coexist — a project's tasks are ledger-native (no GitHub issue per task).
+
+The canonical **planner** and **task-solver** seed prompts are under *"Project-lane seed prompts (planner &
+task-solver)"* below; the **merge → rollup → advance** runbook is *"Project phases: task merge → phase rollup →
+advance"* under Merging; the planner/task-solver **standing rules** are `WORKTREE.md` §3a. Full design:
+`docs/superpowers/specs/2026-07-03-projects-phases-tasks-design.md` and the milestone plans under
+`docs/superpowers/plans/`.
+
 ---
 
 ## Provisioning a new agent worktree

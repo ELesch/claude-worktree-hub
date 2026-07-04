@@ -34,3 +34,19 @@ Describe 'M6: project-lane cheatsheet in the ledger command fence' {
         $claude | Should -Match 'phase advance -Slug'
     }
 }
+
+Describe 'M6: Project lane conceptual overview' {
+    It 'has a Project lane section heading' {
+        $claude | Should -Match '### Project lane'
+    }
+    It 'covers the model, both gates, and the one-worktree-per-task rule' {
+        $claude | Should -Match 'project . phase . task'   # "project -> phase -> task" (any dash/arrow)
+        $claude | Should -Match 'plan gate'
+        $claude | Should -Match 'phase gate'
+        $claude | Should -Match 'one worktree per task'
+    }
+    It 'cross-links the existing seed-prompt and merge/advance runbook rather than duplicating them' {
+        $claude | Should -Match 'Project-lane seed prompts'
+        $claude | Should -Match 'task merge . phase rollup . advance'
+    }
+}
