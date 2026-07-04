@@ -2,7 +2,7 @@
   hub-lib.ps1 - shared helpers for the claude-worktree-hub.
   Dot-source it:  . "$PSScriptRoot\hub-lib.ps1"
   Functions: ConvertTo-Slug, Get-IssueAttachmentUrls, Save-IssueImages,
-             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Add-HubExclude, Copy-HubExperts
+             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Add-HubExclude, Copy-HubExperts
   Requires $HubConfig in scope: dot-source hub-config.ps1 before hub-lib.ps1.
 #>
 
@@ -28,6 +28,34 @@ function Get-TaskName {
     # Folder/branch stem for a project task worktree: task-<id>-<slug-from-task-name>.
     param([Parameter(Mandatory)][int]$Id, [string]$Name)
     "task-$Id-$(ConvertTo-Slug $Name)"
+}
+
+function Resolve-NewRepoSpec {
+    <# Pure: derive the repo identity + HTTPS clone URL + target deployment dir for a -NewRepo bootstrap.
+       -NewRepo is 'owner/name'. -HubPath overrides the deployment dir; otherwise it defaults to a
+       SIBLING '<name>-hub' of -SiblingOf (the current hub root). No side effects, no I/O. #>
+    param(
+        [Parameter(Mandatory)][string]$NewRepo,
+        [string]$HubPath,
+        [string]$SiblingOf
+    )
+    $spec = "$NewRepo".Trim()
+    # owner: GitHub login rules (alphanumeric + single hyphens, no leading/trailing hyphen).
+    # name:  GitHub repo chars (alphanumeric . _ -). Exactly one slash => rejects 'a/b/c' and empty sides.
+    if ($spec -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$') {
+        throw "-NewRepo must be 'owner/name' with a valid GitHub owner and repo (got '$NewRepo')."
+    }
+    $owner, $name = $spec.Split('/', 2)
+    $hub = if ($HubPath) { $HubPath }
+           elseif ($SiblingOf) { Join-Path (Split-Path $SiblingOf -Parent) "$name-hub" }
+           else { "$name-hub" }
+    [pscustomobject]@{
+        Owner    = $owner
+        Name     = $name
+        Repo     = "$owner/$name"
+        CloneUrl = "https://github.com/$owner/$name.git"
+        HubPath  = $hub
+    }
 }
 
 function Get-UnapprovedIssues {
