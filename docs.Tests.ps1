@@ -24,3 +24,13 @@ Describe 'M6: directory tree documents every helper + the project worktree types
         $treeBlock | Should -Match 'task-<TID>'
     }
 }
+
+Describe 'M6: project-lane cheatsheet in the ledger command fence' {
+    It 'has a project-lane command block naming the drivers and gates' {
+        $claude | Should -Match '# --- project lane'
+        $claude | Should -Match 'new-project\.ps1 -Name'
+        $claude | Should -Match 'fire-phase\.ps1 -Project'
+        $claude | Should -Match 'project approve -Slug'
+        $claude | Should -Match 'phase advance -Slug'
+    }
+}

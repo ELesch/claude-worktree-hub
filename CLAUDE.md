@@ -200,6 +200,13 @@ fan-out (one subagent per finding); it writes only verdicts/links to the ledger,
 .\new-batch.ps1                                              # PREVIEW the next plan-and-fire wave (read-only); -Fire [-Yes] to launch; -Exclude/-Only/-MaxSets to edit
 .\review-coverage.ps1 batch set -Id N [-Title l -Status in-process|merged|retired|aborted -Note '..'] | batch show -Id N | batch list   # batch tier
 .\review-coverage.ps1 register -Worktree w -WType solver -Issue N -Branch b -Batch N   # stamp a worktree's batch (new-batch does this per set)
+# --- project lane (multi-phase initiative: project -> phase -> task; the planner stages it, you gate, fire-phase fires it) ---
+.\new-project.ps1 -Name 'Neon Snake game' -Intent '..'       # create the project + launch a GATED planner worktree (plans INTO the ledger, STOPS at the plan gate); -NewRepo owner/name bootstraps a brand-new repo+deployment first; -DryRun previews
+.\review-coverage.ps1 project list | project show -Slug s | project plan -Slug s   # review the staged plan: phases, tasks, owned/read paths, spec/plan text
+.\review-coverage.ps1 project approve -Slug s                # the PLAN GATE (human checkpoint): plan-gate -> approved; gates phase 1 (clears fire-phase)
+.\fire-phase.ps1 -Project s [-Phase N]                       # PREVIEW the gated phase's tasks (read-only); -Fire [-Yes] provisions one worktree per task; -Only/-Exclude to edit the wave
+.\review-coverage.ps1 phase set -Id N -Status merged | phase advance -Slug s        # per phase: mark merged, then advance = the PHASE GATE (phase N+1 waits until N merged)
+.\review-coverage.ps1 task set -Id N -Status merged          # per task at merge (planner-facing CRUD stages the plan: project set-spec/set-plan, phase add, task add, task target)
 ```
 Worktree-facing (recon agents call): `activity -Worktree w -WType recon -Event started`,
 `finding -Worktree w -Topic t -Title … -Severity … …`, `complete -Topic t -Worktree w`.
