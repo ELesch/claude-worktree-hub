@@ -1655,3 +1655,164 @@ Describe 'new-project.ps1 create-path guards (real, non-dry-run)' {
         $src | Should -Match '@inner'
     }
 }
+
+Describe 'monitor project awareness' {
+    It 'shows an Open projects section, the current phase, and the project slug on a worktree row' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        # a 'done' project (id 2) EXCLUDED from the Open-projects list but linked to the worktree, so its slug can
+        # appear ONLY via the worktree-row project column — isolating that column from the section.
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('archived-x','Archived','done');" | Out-Null
+        # a 'done' project linked to nothing — must never appear anywhere.
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('done-one','Done One','done');" | Out-Null
+        & $script:rc register -DbPath $db -Worktree 'task-1-x' -WType solver -Branch 'feat/task-1-x' -Project 2 | Out-Null
+        $out = (& $script:rc monitor -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'Open projects'
+        $out | Should -Match 'neon'          # the open project is listed in the section
+        $out | Should -Match 'Scaffold'      # its current (gated) phase
+        $out | Should -Match 'archived-x'    # ONLY reachable via the worktree-row project column (done -> not in the section)
+        $out | Should -Not -Match 'done-one' # a done project linked to nothing never appears
+    }
+}
+
+Describe 'Get-ImpactMetrics project/phase/task counts' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'counts projects, phases, and tasks with their done/merged subsets' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status) VALUES('a','A','done'),('b','B','in-progress');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'p1','merged'),(1,2,'p2','done'),(2,1,'p3','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t1','merged'),(1,1,'t2','merged'),(2,3,'t3','planned');" | Out-Null
+        $m = Get-ImpactMetrics $db
+        $m.ProjectsTotal | Should -Be 2
+        $m.ProjectsDone  | Should -Be 1
+        $m.PhasesTotal   | Should -Be 3
+        $m.PhasesMerged  | Should -Be 2
+        $m.TasksTotal    | Should -Be 3
+        $m.TasksMerged   | Should -Be 2
+    }
+    It 'returns zeros on a fresh ledger with no projects' {
+        $db = New-TempDb
+        $m = Get-ImpactMetrics $db
+        $m.ProjectsTotal | Should -Be 0
+        $m.PhasesTotal   | Should -Be 0
+        $m.TasksTotal    | Should -Be 0
+    }
+}
+
+Describe 'impact + digest render project counts' {
+    BeforeAll { $script:dig = $PSCommandPath.Replace('review-coverage.Tests.ps1','hub-digest.ps1') }
+    It 'impact shows a PROJECTS band with phases-landed / tasks-merged rows' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t','merged');" | Out-Null
+        $out = (& $script:rc impact -DbPath $db 6>&1) -join "`n"
+        $out | Should -Match 'PROJECTS'
+        $out | Should -Match 'Phases landed'
+        $out | Should -Match 'Tasks merged'
+    }
+    It 'the markdown digest gains a Projects line when a project exists' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'A','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t','merged');" | Out-Null
+        $out = (& $script:dig -Database $db -Repo 'acme/widgets' -Markdown) -join "`n"
+        $out | Should -Match 'Projects: \*\*1\*\* total'
+        $out | Should -Match 'phases landed'
+    }
+    It 'the markdown digest omits the Projects line when there are no projects' {
+        $db = New-TempDb
+        $out = (& $script:dig -Database $db -Repo 'acme/widgets' -Markdown) -join "`n"
+        $out | Should -Not -Match 'Projects: \*\*'
+    }
+}
+
+Describe 'ledger-to-html project section' {
+    BeforeAll { $script:l2h = $PSCommandPath.Replace('review-coverage.Tests.ps1','ledger-to-html.ps1') }
+    It 'embeds an open-projects dataset, declares the worktrees project column, and links a worktree to its project slug' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t','merged');" | Out-Null
+        & sqlite3 $db "INSERT INTO worktree(name,wtype,status,project) VALUES('planner-neon','planner','working',1);" | Out-Null
+        $html = Join-Path $TestDrive 'proj-dash.html'
+        & $script:l2h -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
+        $txt = Get-Content $html -Raw
+        $txt | Should -Match '"projects"\s*:'
+        $txt | Should -Match 'Neon Snake'
+        $txt | Should -Match "\{k:'project'"
+        $txt | Should -Match '"project"\s*:\s*"neon"'
+    }
+}
+
+Describe 'ledger-explorer project entity' {
+    BeforeAll { $script:expl = $PSCommandPath.Replace('review-coverage.Tests.ps1','ledger-explorer.ps1') }
+    It 'embeds project/phase/task/task_target data, wires the entity, and links a worktree to its project' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status,worktree) VALUES(1,1,'toolchain','pr-open','task-1-toolchain');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'package.json','owns');" | Out-Null
+        & sqlite3 $db "INSERT INTO worktree(name,wtype,status,project) VALUES('task-1-toolchain','solver','pr-open',1);" | Out-Null
+        $html = Join-Path $TestDrive 'expl-proj.html'
+        & $script:expl -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
+        $txt = Get-Content $html -Raw
+        $txt | Should -Match '"projects"\s*:'
+        $txt | Should -Match '"phases"\s*:'
+        $txt | Should -Match '"tasks"\s*:'
+        $txt | Should -Match '"task_targets"\s*:'
+        $txt | Should -Match 'Neon Snake'
+        $txt | Should -Match "'projects'"
+        $txt | Should -Match 'DETAIL\.project|project\(r\)'
+        $txt | Should -Match '"project"\s*:\s*"?1'
+        # the whole embedded explorer <script> must be valid JS: the generator only string-substitutes,
+        # so a syntax error in any renderer (e.g. DETAIL.project) would otherwise ship silently.
+        if (Get-Command node -ErrorAction SilentlyContinue) {
+            $js = [regex]::Match($txt, '(?s)<script>(.*?)</script>').Groups[1].Value
+            $jsFile = Join-Path $TestDrive 'expl-script.js'
+            [System.IO.File]::WriteAllText($jsFile, $js, (New-Object System.Text.UTF8Encoding($false)))
+            & node --check $jsFile 2>&1 | Out-Null
+            $LASTEXITCODE | Should -Be 0 -Because 'the embedded explorer <script> must parse as valid JavaScript'
+        } else {
+            Write-Warning 'node not found; skipped embedded-script syntax check'
+        }
+    }
+}
+
+Describe 'ledger-explorer project journey + spec/plan markdown' {
+    BeforeAll { $script:expl = $PSCommandPath.Replace('review-coverage.Tests.ps1','ledger-explorer.ps1') }
+    It 'embeds the spec payload + journey/mdLite renderers and (in node) renders markdown headings/bold/lists' {
+        $db = New-TempDb
+        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated'),(1,2,'Play','pending');" | Out-Null
+        $f = Join-Path $TestDrive 'spec.md'
+        Set-Content -Path $f -Value "# Goal`n`nShip **it**.`n- one`n- two"
+        & $script:rc project set-spec -DbPath $db -Slug 'neon' -File $f | Out-Null
+        $html = Join-Path $TestDrive 'expl-md.html'
+        & $script:expl -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
+        $txt = Get-Content $html -Raw
+        $txt | Should -Match 'Phase journey'
+        $txt | Should -Match 'function mdLite'
+        $txt | Should -Match '# Goal'
+
+        if (Get-Command node -ErrorAction SilentlyContinue) {
+            $js = [regex]::Match($txt, '(?s)<script>(.*?)</script>').Groups[1].Value
+            $s = $js.IndexOf('/* __MDLITE_START__ */'); $e = $js.IndexOf('/* __MDLITE_END__ */')
+            $s | Should -BeGreaterThan 0 -Because 'the mdLite start marker must exist'
+            $e | Should -BeGreaterThan $s -Because 'the mdLite end marker must follow the start'
+            $fn = $js.Substring($s, $e - $s)
+            $harness = $fn + "`nconsole.log(mdLite('# Goal\n\nShip **it**.\n- one\n- two'));"
+            $jsFile = Join-Path $TestDrive 'md-harness.js'
+            [System.IO.File]::WriteAllText($jsFile, $harness, (New-Object System.Text.UTF8Encoding($false)))
+            $out = (& node $jsFile 2>&1) -join "`n"
+            $LASTEXITCODE | Should -Be 0 -Because "node should evaluate mdLite: $out"
+            $out | Should -Match '<h1>Goal</h1>'
+            $out | Should -Match '<b>it</b>'
+            $out | Should -Match '<li>one</li>'
+            $out | Should -Match '<li>two</li>'
+        } else {
+            Write-Warning 'node not found; skipped mdLite behavioral render (spec payload + renderer presence still asserted)'
+        }
+    }
+}

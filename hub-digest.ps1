@@ -46,6 +46,9 @@ $narr = (@(
         "review finding(s) as tracked backlog, and fixed $($m.HubSelfFixes) problem(s) in its own tooling."
         "Open now: $($v.BacklogIssues) issue(s), $($v.BacklogFindings) finding(s), $($v.BacklogRecs) rec(s)."
     ) -join ' ')
+if ($m.ProjectsTotal -gt 0) {
+    $narr += " It also ran $($m.ProjectsTotal) multi-phase project(s) — $($m.ProjectsDone) shipped, $($m.PhasesMerged) phase(s) and $($m.TasksMerged) task(s) merged."
+}
 
 if ($Markdown) {
     $out = @(
@@ -61,6 +64,9 @@ if ($Markdown) {
         "- Guardrails: **$($m.NecessityGates)** necessity gates · **$($m.NecessityHalts)** halted · **$($m.ConsultsOverridden)/$($m.ConsultsTotal)** expert overrides"
         "- Open backlog: **$($v.BacklogIssues)** issues · **$($v.BacklogFindings)** findings · **$($v.BacklogRecs)** recs · **$($m.HubOpen)** hub findings"
     )
+    if ($m.ProjectsTotal -gt 0) {
+        $out += "- Projects: **$($m.ProjectsTotal)** total (**$($m.ProjectsDone)** shipped) · **$($m.PhasesMerged)** phases landed · **$($m.TasksMerged)** tasks merged"
+    }
     $out | ForEach-Object { Write-Output $_ }
     return
 }
