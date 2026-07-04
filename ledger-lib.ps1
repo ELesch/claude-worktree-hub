@@ -241,6 +241,28 @@ function Get-ProjectPlan([string]$Db, [string]$Slug) {
     [pscustomobject]@{ Id = $projId; Slug = $f[1]; Name = $f[2]; Intent = $f[3]; Status = $f[4]; RepoKind = $f[5]; Synopsis = $f[6]; PlannerWorktree = $f[7]; Spec = $spec; Plan = $plan; Phases = @($phases) }
 }
 
+# Read-only: one task flattened with its phase + project + owned/read paths. Returns $null if no such task.
+# Backs new-worktree.ps1 -Task (the gate decision + worktree naming + TASK.md), which only knows the task id.
+function Get-TaskDetail([string]$Db, [int]$TaskId) {
+    $row = (& sqlite3 -separator '|' $Db @"
+SELECT t.id, replace(t.name,'|','/'), t.track, t.status, COALESCE(t.worktree,''), COALESCE(t.branch,''), COALESCE(t.pr,''),
+       ph.id, ph.position, replace(ph.name,'|','/'), ph.status,
+       p.id, p.slug, replace(p.name,'|','/'), p.status, replace(COALESCE(p.synopsis,''),'|','/')
+FROM task t JOIN phase ph ON ph.id=t.phase_id JOIN project p ON p.id=t.project_id WHERE t.id=$TaskId;
+"@)
+    if (-not $row) { return $null }
+    $f = $row -split '\|', 16
+    $brief = (& sqlite3 $Db "SELECT COALESCE(brief,'') FROM task WHERE id=$TaskId;") -join "`n"
+    $owns  = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
+    $reads = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
+    [pscustomobject]@{
+        Id = [int]$f[0]; Name = $f[1]; Brief = $brief; Track = $f[2]; Status = $f[3]; Worktree = $f[4]; Branch = $f[5]; Pr = $f[6]
+        PhaseId = [int]$f[7]; PhasePosition = [int]$f[8]; PhaseName = $f[9]; PhaseStatus = $f[10]
+        ProjectId = [int]$f[11]; ProjectSlug = $f[12]; ProjectName = $f[13]; ProjectStatus = $f[14]; ProjectSynopsis = $f[15]
+        Owns = $owns; Reads = $reads
+    }
+}
+
 # Read-only: synthesize the hub's VALUE/impact from the ledger — what it SHIPPED, the quality it CAUGHT,
 # the work it AVOIDED, the PARALLELISM it gained, and coverage. Returns a flat pscustomobject; rendered by
 # 'review-coverage.ps1 impact' and reused by hub-digest.ps1. Every field is a plain count (0 when empty).

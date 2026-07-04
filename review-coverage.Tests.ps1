@@ -1170,3 +1170,31 @@ Describe 'ledger-lib Get-ProjectPlan' {
         (Get-ProjectPlan $db 'ghost') | Should -Be $null
     }
 }
+
+Describe 'ledger-lib Get-TaskDetail' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'ledger-lib.ps1') }
+    It 'returns the task flattened with its phase + project + owned/read paths' {
+        $db = New-TempDb
+        & sqlite3 $db "INSERT INTO project(slug,name,status,synopsis) VALUES('neon','Neon Snake','approved','a game');" | Out-Null
+        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','gated');" | Out-Null
+        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,track,status,brief) VALUES(1,1,'render loop','complex','planned','Draw the grid | tick the snake.');" | Out-Null
+        & sqlite3 $db "INSERT INTO task_target(task_id,path,ownership) VALUES(1,'src/render.ts','owns'),(1,'src/game.ts','owns'),(1,'index.html','reads');" | Out-Null
+        $d = Get-TaskDetail $db 1
+        $d.Id | Should -Be 1
+        $d.Name | Should -Be 'render loop'
+        $d.Track | Should -Be 'complex'
+        $d.Brief | Should -Match 'tick the snake'
+        $d.PhasePosition | Should -Be 1
+        $d.PhaseStatus | Should -Be 'gated'
+        $d.ProjectSlug | Should -Be 'neon'
+        $d.ProjectStatus | Should -Be 'approved'
+        $d.ProjectSynopsis | Should -Be 'a game'
+        $d.ProjectId | Should -Be 1
+        ($d.Owns -join ',') | Should -Be 'src/game.ts,src/render.ts'
+        ($d.Reads -join ',') | Should -Be 'index.html'
+    }
+    It 'returns $null for an unknown task id' {
+        $db = New-TempDb
+        (Get-TaskDetail $db 99) | Should -Be $null
+    }
+}
