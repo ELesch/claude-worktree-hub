@@ -1358,3 +1358,48 @@ Describe 'ledger-lib M2 review hardening' {
         { Get-PhaseFireCommands -Tasks $tasks -NameMap @{ 99 = @{ Name = 'x'; Branch = 'y' } } -ProjectId 1 } | Should -Throw
     }
 }
+
+Describe 'Get-TaskName' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'builds task-<id>-<slug> from the task name' {
+        Get-TaskName -Id 5 -Name 'Scaffold the Vite toolchain' | Should -Be 'task-5-scaffold-the-vite-toolchain'
+    }
+    It 'falls back to a stable stem when the name has no word characters' {
+        Get-TaskName -Id 9 -Name '///' | Should -Be 'task-9-issue'
+    }
+}
+
+Describe 'Save-TaskBundle (TASK.md)' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'hub-lib.ps1') }
+    It 'writes TASK.md with the brief, owned + read paths, and project context' {
+        $dest = Join-Path $TestDrive ("wt-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        $detail = [pscustomobject]@{
+            Id = 3; Name = 'render loop'; Track = 'complex'
+            Brief = "Draw the grid.`nTick the snake."
+            PhasePosition = 1; PhaseName = 'Scaffold'
+            ProjectSlug = 'neon'; ProjectName = 'Neon Snake'; ProjectSynopsis = 'a playable game'
+            Owns = @('src/render.ts', 'src/game.ts'); Reads = @('index.html')
+        }
+        $p = Save-TaskBundle -Dest $dest -Detail $detail
+        Test-Path $p | Should -BeTrue
+        $txt = Get-Content $p -Raw
+        $txt | Should -Match 'Task #3: render loop'
+        $txt | Should -Match 'slug `neon`'
+        $txt | Should -Match 'Phase: 1 - Scaffold'
+        $txt | Should -Match 'src/render\.ts'
+        $txt | Should -Match 'index\.html'
+        $txt | Should -Match 'Tick the snake'
+    }
+    It 'handles a task with no brief and no paths' {
+        $dest = Join-Path $TestDrive ("wt2-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        $detail = [pscustomobject]@{
+            Id = 4; Name = 't'; Track = 'simple'; Brief = ''
+            PhasePosition = 2; PhaseName = 'P'; ProjectSlug = 'p'; ProjectName = 'P'; ProjectSynopsis = ''
+            Owns = @(); Reads = @()
+        }
+        $p = Save-TaskBundle -Dest $dest -Detail $detail
+        (Get-Content $p -Raw) | Should -Match 'no brief recorded'
+    }
+}

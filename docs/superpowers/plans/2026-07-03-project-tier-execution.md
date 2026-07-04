@@ -516,7 +516,7 @@ Describe 'Save-TaskBundle (TASK.md)' {
         Test-Path $p | Should -BeTrue
         $txt = Get-Content $p -Raw
         $txt | Should -Match 'Task #3: render loop'
-        $txt | Should -Match 'slug ..neon'
+        $txt | Should -Match 'slug `neon`'
         $txt | Should -Match 'Phase: 1 - Scaffold'
         $txt | Should -Match 'src/render\.ts'
         $txt | Should -Match 'index\.html'
