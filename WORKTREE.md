@@ -2,8 +2,10 @@
 
 You are an autonomous coding agent working in a **single isolated git worktree** of `<owner/repo>`
 (your hub's configured repo, set in `hub.config.json`).
-This file and `ISSUE.md` are **force-included** in your launch prompt via `@`-mentions — read and follow
-them exactly. Your specific **issue number, worktree folder, and branch** are given in the launch prompt;
+This file and your **brief** — `ISSUE.md` for an issue, or `TASK.md` for a project task — are
+**force-included** in your launch prompt via `@`-mentions — read and follow them exactly. **If your launch
+prompt makes you a project _planner_ or _task-solver_ (not an issue solver), read §3a first — it replaces the
+issue-specific parts of §2/§3.** Your specific **issue number, worktree folder, and branch** are given in the launch prompt;
 substitute them wherever this file shows `<N>`, `<FOLDER>`, `<BRANCH>`, `<M>` (the PR number you open),
 or `<defaultBranch>` (your hub's default branch, set in `hub.config.json`).
 
@@ -98,6 +100,45 @@ deltas:
    and get an **independent `hub-reviewer` review of the assembled diff** (it also confirms each acceptance
    criterion). Resolve any blocking findings and re-verify, then record the review.
 7. Open your PR to `<defaultBranch>`, **do NOT merge**, then report + record.
+
+## 3a. Project-lane worktrees (planner & task-solver)
+
+If your launch prompt makes you a **project PLANNER** or a **project TASK-SOLVER** (the project lane — a
+multi-phase initiative staged in the hub ledger, not a single GitHub issue), these deltas apply **on top of**
+§1 and §4–§12 and **replace** the issue-specific parts of §2/§3. You'll know which you are from the launch
+prompt (folder `planner-<slug>` vs `task-<TID>-<slug>`).
+
+### Planner — you write the PLAN into the ledger, then STOP (folder `planner-<slug>`, branch `plan/<slug>`)
+
+You produce the **design**, not product code. You write the spec + plan + phase/task breakdown **into the hub
+ledger**; you commit **no product code** and open **no PR** (`plan/<slug>` is scratch).
+
+1. **Necessity at the PROJECT level (stage one — §6a in spirit, but for the whole initiative).** Consult
+   **`hub-principal`** with the initiative's intent + `<hub>\PRODUCT.md` + the existing code, to confirm the whole
+   thing is worth doing. **HALT/ask** if it isn't; record the consult.
+2. **Research / architect (subagents).** Existing repo → map the relevant surfaces in parallel. New repo
+   (`repo_kind=new`) → architect from `PRODUCT.md`.
+3. **Stage the plan in the ledger.** Compose long-form docs to scratch files and import them, then add the phases
+   and tasks:
+   ```powershell
+   & <hub>\review-coverage.ps1 project set-spec -Slug <slug> -File spec.scratch.md
+   & <hub>\review-coverage.ps1 project set-plan -Slug <slug> -File plan.scratch.md
+   & <hub>\review-coverage.ps1 phase add -Slug <slug> -Position <k> -Name '<phase>' -Goal '<what done means>'
+   & <hub>\review-coverage.ps1 task add  -Phase <phaseId> -Name '<task>' -File task.scratch.md -Track simple|complex
+   & <hub>\review-coverage.ps1 task target -Task <taskId> -Targets '<owned;owned2>' -Reads '<shared>'
+   ```
+   **You own intra-phase file-disjointness.** The hub runs **no** overlap engine for tasks — `fire-phase.ps1`
+   only emits an advisory warning if two tasks in a phase declare the same owned path. Right-size each task so it
+   is **one file-disjoint worktree**; list shared/integration files as **`-Reads`**, never `-Targets`.
+4. **GATE (the plan gate) — stage the plan, then STOP.** This is the hub's **plan gate**: no phase fires until
+   the orchestrator approves. Set the gate and wait for the user's approval; fire nothing, write no product code:
+   ```powershell
+   & <hub>\review-coverage.ps1 project set -Slug <slug> -Status plan-gate
+   & <hub>\review-coverage.ps1 progress    -Worktree planner-<slug> -Status spec-gate
+   ```
+   Present the phase/task breakdown (use `format-report.ps1`) and **wait**. The orchestrator approves
+   (`project approve`) and fires the phases (`fire-phase.ps1`) — **not you**. (Auto-mode won't prompt here — most
+   planning steps are auto-allowed — so this is a *behavioral* gate: you must actually stop and wait.)
 
 ## 4. Completion report (always — your LAST output)
 

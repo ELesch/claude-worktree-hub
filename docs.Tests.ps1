@@ -50,3 +50,16 @@ Describe 'M6: Project lane conceptual overview' {
         $claude | Should -Match 'task merge . phase rollup . advance'
     }
 }
+
+Describe 'M6: WORKTREE.md planner standing rules' {
+    It 'has a 3a project-lane section pointed to from the intro' {
+        $worktreeMd | Should -Match '§3a'
+        $worktreeMd | Should -Match '## 3a\.'
+    }
+    It 'documents the planner: writes the plan into the ledger, stops at the plan gate, no product code' {
+        $worktreeMd | Should -Match 'planner-<slug>'
+        $worktreeMd | Should -Match 'into the ledger'
+        $worktreeMd | Should -Match 'no product code'
+        $worktreeMd | Should -Match 'plan gate'
+    }
+}
