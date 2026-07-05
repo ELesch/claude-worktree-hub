@@ -4,11 +4,27 @@ BeforeAll {
     $script:root       = $PSScriptRoot
     $script:claude     = Get-Content -Raw (Join-Path $PSScriptRoot 'CLAUDE.md')
     $script:worktreeMd = Get-Content -Raw (Join-Path $PSScriptRoot 'WORKTREE.md')
+    $script:designSpec = Get-Content -Raw (Join-Path $PSScriptRoot 'docs\superpowers\specs\2026-07-03-projects-phases-tasks-design.md')
 
     # the "## Directory structure" section, sliced to the next "## " header
     $s = $script:claude.IndexOf('## Directory structure')
     $e = $script:claude.IndexOf("`n## ", $s + 5)
     $script:treeBlock = $script:claude.Substring($s, $e - $s)
+}
+
+Describe 'Follow-up: the projects design spec uses the shipped CLI verbs (not the stale pre-impl sketches)' {
+    # The spec's §11/§13 command sketches predated implementation; the shipped verbs (review-coverage.ps1) are
+    # -Slug / -File / -Targets+-Reads. Guard against re-drift so the "Full design" doc stays trustworthy.
+    It 'phase add/advance document -Slug, never the never-shipped -Project' {
+        $script:designSpec | Should -Not -Match 'phase add -Project'
+        $script:designSpec | Should -Not -Match 'phase advance -Project'
+    }
+    It 'task add documents -Brief/-File, never the never-shipped -BriefFile' {
+        $script:designSpec | Should -Not -Match '-BriefFile'
+    }
+    It 'task target documents -Targets/-Reads, never the never-shipped per-call -Path' {
+        $script:designSpec | Should -Not -Match 'task target[^\r\n]*-Path'
+    }
 }
 
 Describe 'M6: directory tree documents every helper + the project worktree types' {
