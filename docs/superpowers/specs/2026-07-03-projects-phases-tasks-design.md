@@ -246,21 +246,21 @@ not in a project (every current worktree), fully back-compatible.
 
 ## 3. `phase` verb (`review-coverage.ps1`)
 
-- **`phase add -Project <s> -Position N -Name <n> [-Goal <g>]`** — insert (`UNIQUE(project_id,position)` guards
+- **`phase add -Slug <s> -Position N -Name <n> [-Goal <g>]`** — insert (`UNIQUE(project_id,position)` guards
   dup positions).
 - **`phase set -Id N [-Status <st>] [-Name <n>] [-Goal <g>] [-Note <n>]`** — update + stamp + activity.
-- **`phase advance -Project <s>`** — the **phase gate**. Find the current phase (the `active`/`merged` one of
+- **`phase advance -Slug <s>`** — the **phase gate**. Find the current phase (the `active`/`merged` one of
   lowest position); require it `merged`; set it `done`; set the next-`position` phase `gated`; log activity. If
   there is no next phase, set the project `done`. `-Force` overrides the "must be merged" guard.
 
 ## 4. `task` verb (`review-coverage.ps1`)
 
-- **`task add -Phase <id> -Name <n> [-Brief <b> | -BriefFile <path>] [-Track simple|complex]`** — insert
-  (`project_id` derived from the phase). `-BriefFile` imports long-form briefs (same reason as `set-spec`).
+- **`task add -Phase <id> -Name <n> [-Brief <b> | -File <path>] [-Track simple|complex]`** — insert
+  (`project_id` derived from the phase). `-File` imports long-form briefs (same reason as `set-spec`).
 - **`task set -Id N [-Status <st>] [-Worktree <w>] [-Branch <b>] [-Pr <p>] [-Note <n>]`** — update + stamp +
   activity. This is how a task-solver reports `pr-open` and the orchestrator reports `merged`.
-- **`task target -Task <id> -Path <p> [-Reads]`** — insert a `task_target` (`owns` default; `-Reads` →
-  `reads`). The planner calls this once per owned/read path; it is the disjointness ledger.
+- **`task target -Task <id> -Targets '<a;b>' [-Reads '<c;d>']`** — set the task's `task_target` rows (`;`/`,`-separated; `-Targets` → `owns`, `-Reads` →
+  `reads`), REPLACING any prior set for the task (it DELETEs then re-inserts). The planner calls it once per task; it is the disjointness ledger.
 
 ## 5. `register -Project`
 
@@ -371,12 +371,11 @@ then STOP for my approval.
      • Spec (problem, requirements, constraints, acceptance, the necessity verdict) → compose to spec.scratch.md, then
          & <hub>\review-coverage.ps1 project set-spec -Slug <SLUG> -File spec.scratch.md
      • Plan (architecture, phase breakdown, risks, test strategy) → plan.scratch.md, then project set-plan -File …
-     • ORDERED PHASES:   & review-coverage.ps1 phase add -Project <SLUG> -Position <k> -Name '…' -Goal '…'
+     • ORDERED PHASES:   & review-coverage.ps1 phase add -Slug <SLUG> -Position <k> -Name '…' -Goal '…'
      • Per phase, FILE-DISJOINT tasks (each task = one worktree). YOU OWN the disjointness guarantee: no two
        tasks in a phase may OWN the same file. Put work that must land first in an EARLIER phase.
-         & review-coverage.ps1 task add -Phase <phaseId> -Name '…' -BriefFile task.scratch.md -Track simple|complex
-         & review-coverage.ps1 task target -Task <taskId> -Path '<owned file>'          (one per owned path)
-         & review-coverage.ps1 task target -Task <taskId> -Path '<shared/read file>' -Reads
+         & review-coverage.ps1 task add -Phase <phaseId> -Name '…' -File task.scratch.md -Track simple|complex
+         & review-coverage.ps1 task target -Task <taskId> -Targets '<owned;owned2>' -Reads '<shared/read>'   (owns + reads set together in ONE call — it replaces the task's whole set)
 3. GATE:   & review-coverage.ps1 project set -Slug <SLUG> -Status plan-gate
    Present your key decisions + the phase/task breakdown as a completion report (format-report.ps1) and WAIT for
    my approval. Do NOT fire any phase or write product code. Mark the gate on the monitor:
@@ -421,7 +420,7 @@ worktree that spawns child worktrees — the depth/siblings caps still apply).
   `progress -Worktree <folder> -Status merged`. Render the per-task merge box-table as today.
 - **Phase rollup:** when the **last** task of a phase merges, `phase set -Id <phaseId> -Status merged` and render
   a **phase box-table** (`format-report.ps1` fed by `project show` filtered to the phase): one row per task
-  (name · worktree · PR · state), migrations applied in the phase, dropped tasks. Then **`phase advance -Project
+  (name · worktree · PR · state), migrations applied in the phase, dropped tasks. Then **`phase advance -Slug
   <slug>`** (the human phase gate) → fire the next phase.
 - **Project rollup:** when the last phase advances with no successor, the project flips `done`; render a
   **project box-table** (phases × their task counts × PRs) as the closing report.
@@ -480,7 +479,7 @@ Seed a temp DB; assert row state + rendered output; run via the saved module at 
   to a pre-existing worktree table; both idempotent (re-run `init` — no error, no dup, existing rows intact with
   `project` NULL).
 - **`project`/`phase`/`task` CRUD:** `new`/`add`/`set`/`target` write expected rows; `set-spec`/`set-plan`/
-  `-BriefFile` import a file's full contents into the TEXT column; `project show`/`Get-ProjectPlan` return the
+  `-File` import a file's full contents into the TEXT column; `project show`/`Get-ProjectPlan` return the
   full nested shape.
 - **Gate state machines:** `project approve` requires `plan-gate` and flips phase 1 to `gated`; `phase advance`
   requires the current phase `merged`, flips it `done` + the next `gated`, and flips the project `done` at the

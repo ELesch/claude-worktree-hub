@@ -54,4 +54,49 @@ Describe 'Resolve-NewRepoSpec' {
     It 'throws on more than one slash (a path, not owner/name)' {
         { Resolve-NewRepoSpec -NewRepo 'a/b/c' } | Should -Throw -ExpectedMessage '*owner/name*'
     }
+    It "rejects a repo name of '.' or '..' (path components, not valid repos)" {
+        { Resolve-NewRepoSpec -NewRepo 'me/.' }  | Should -Throw
+        { Resolve-NewRepoSpec -NewRepo 'me/..' } | Should -Throw
+    }
+    It "rejects a '.git' repo name and a *.git name (GitHub reserves the .git suffix)" {
+        { Resolve-NewRepoSpec -NewRepo 'me/.git' }     | Should -Throw
+        { Resolve-NewRepoSpec -NewRepo 'me/repo.git' } | Should -Throw
+    }
+    It 'still allows a valid leading-dot name like .github' {
+        { Resolve-NewRepoSpec -NewRepo 'me/.github' } | Should -Not -Throw
+    }
+}
+
+Describe 'Test-DeploymentBootstrapped' {
+    # the success criterion new-project.ps1 -NewRepo judges its bootstrap by (M4 nit #4): a usable deployment
+    # has BOTH a bare repo (.bare) and its ledger (.review\coverage.db). Existence, not setup-hub's global
+    # doctor verdict (a stray prereq blocker can fail that even when the repo+ledger were created fine).
+    It 'is true only when both .bare and the ledger exist' {
+        $hub = Join-Path $TestDrive 'dep'
+        New-Item -ItemType Directory -Force -Path (Join-Path $hub '.bare') | Out-Null
+        New-Item -ItemType Directory -Force -Path (Join-Path $hub '.review') | Out-Null
+        Test-DeploymentBootstrapped -HubPath $hub | Should -BeFalse   # ledger still missing
+        Set-Content (Join-Path $hub '.review\coverage.db') 'x'
+        Test-DeploymentBootstrapped -HubPath $hub | Should -BeTrue    # both present
+    }
+    It 'is false when .bare is missing even if the ledger exists' {
+        $hub = Join-Path $TestDrive 'dep2'
+        New-Item -ItemType Directory -Force -Path (Join-Path $hub '.review') | Out-Null
+        Set-Content (Join-Path $hub '.review\coverage.db') 'x'
+        Test-DeploymentBootstrapped -HubPath $hub | Should -BeFalse
+    }
+    It 'is false for a nonexistent deployment path' {
+        Test-DeploymentBootstrapped -HubPath (Join-Path $TestDrive 'nope') | Should -BeFalse
+    }
+}
+
+Describe 'hub-lib sqlite readers set a busy-timeout' {
+    # Get-UnapprovedIssues reads the ledger on the grouped-provisioning / batch approval-recheck path, racing
+    # solver worktrees writing it — the same concurrency exposure ledger-lib was hardened for. Every hub-lib
+    # `& sqlite3` must pass -cmd ".timeout 8000" so a write-locked DB waits instead of failing the read.
+    It 'has no `& sqlite3` reader without -cmd ".timeout ..." (concurrent-writer safety)' {
+        $src = Get-Content -Raw (Join-Path $PSScriptRoot 'hub-lib.ps1')
+        $bare = [regex]::Matches($src, '&\s+sqlite3\b(?![^\r\n]*\.timeout)')
+        $bare.Count | Should -Be 0 -Because 'each hub-lib sqlite3 call must include -cmd ".timeout 8000" (as ledger-lib and review-coverage do)'
+    }
 }

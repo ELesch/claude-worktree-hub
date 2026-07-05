@@ -2,7 +2,7 @@
   hub-lib.ps1 - shared helpers for the claude-worktree-hub.
   Dot-source it:  . "$PSScriptRoot\hub-lib.ps1"
   Functions: ConvertTo-Slug, Get-IssueAttachmentUrls, Save-IssueImages,
-             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Add-HubExclude, Copy-HubExperts
+             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Test-DeploymentBootstrapped, Add-HubExclude, Copy-HubExperts
   Requires $HubConfig in scope: dot-source hub-config.ps1 before hub-lib.ps1.
 #>
 
@@ -46,6 +46,11 @@ function Resolve-NewRepoSpec {
         throw "-NewRepo must be 'owner/name' with a valid GitHub owner and repo (got '$NewRepo')."
     }
     $owner, $name = $spec.Split('/', 2)
+    # the char-class above still admits path components and the reserved .git suffix; reject them
+    # explicitly (a valid leading-dot name like '.github' is preserved — it is neither all-dots nor *.git).
+    if ($name -match '^\.+$' -or $name -match '\.git$') {
+        throw "-NewRepo repo name '$name' is invalid: a GitHub repo can't be '.', '..', or end in '.git'."
+    }
     $hub = if ($HubPath) { $HubPath }
            elseif ($SiblingOf) { Join-Path (Split-Path $SiblingOf -Parent) "$name-hub" }
            else { "$name-hub" }
@@ -58,13 +63,23 @@ function Resolve-NewRepoSpec {
     }
 }
 
+function Test-DeploymentBootstrapped {
+    # True when a hub deployment dir has BOTH a bootstrapped bare repo (.bare) and its ledger (coverage.db).
+    # This is the success criterion new-project.ps1 -NewRepo judges its bootstrap by — an existence check,
+    # deliberately NOT setup-hub's global doctor verdict (a stray prereq / base-worktree blocker can fail that
+    # even when the repo + ledger were created fine). Extracted here so the decision is unit-testable; the
+    # overlay + gh-repo-create + re-dispatch around it are irreducibly integration-only.
+    param([Parameter(Mandatory)][string]$HubPath)
+    (Test-Path (Join-Path $HubPath '.bare')) -and (Test-Path (Join-Path $HubPath '.review\coverage.db'))
+}
+
 function Get-UnapprovedIssues {
     # The members NOT review_status='approved' in the ledger (the grouped provisioning gate).
     # Returns objects with .Issue and .Status ('not synced' when the issue isn't in the ledger).
     param([Parameter(Mandatory)][string]$DbPath, [Parameter(Mandatory)][int[]]$Numbers)
     $bad = @()
     foreach ($n in $Numbers) {
-        $rs = (& sqlite3 $DbPath "SELECT COALESCE(review_status,'') FROM issue WHERE number=$n;")
+        $rs = (& sqlite3 -cmd ".timeout 8000" $DbPath "SELECT COALESCE(review_status,'') FROM issue WHERE number=$n;")
         if ($LASTEXITCODE -ne 0) { throw "sqlite3 read failed for issue $n (exit $LASTEXITCODE)" }
         if ($rs -ne 'approved') { $bad += [pscustomobject]@{ Issue = $n; Status = $(if ($rs) { $rs } else { 'not synced' }) } }
     }

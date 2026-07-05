@@ -345,11 +345,11 @@ $template = @'
   .sev-low{background:#e6effe;color:#1e429f;border-color:#c3d7fb}
   .sev-info,.sev-none{background:#eef1f6;color:#5b6472}
   .st-blocked,.st-failed,.st-aborted{background:#fde8e8;color:#9b1c1c}
-  .st-proposed,.st-spec-gate,.st-in-process,.st-running,.st-needs-triage{background:#fdf6cf;color:#7a5d00}
-  .st-reviewed,.st-working,.st-registered,.st-synced,.st-verified{background:#e6effe;color:#1e429f}
+  .st-proposed,.st-spec-gate,.st-in-process,.st-running,.st-needs-triage,.st-plan-gate,.st-gated{background:#fdf6cf;color:#7a5d00}
+  .st-reviewed,.st-working,.st-registered,.st-synced,.st-verified,.st-planning,.st-in-progress,.st-active{background:#e6effe;color:#1e429f}
   .st-approved,.st-merged,.st-completed,.st-done,.st-still-valid{background:#def7ec;color:#03543f}
   .st-pr-open,.st-filed{background:#edebfe;color:#5521b5}
-  .st-retired,.st-dismissed,.st-closed,.st-out-of-scope,.st-already-fixed,.st-disabled{background:#eef1f6;color:#6b7280}
+  .st-retired,.st-dismissed,.st-closed,.st-out-of-scope,.st-already-fixed,.st-disabled,.st-pending,.st-planned,.st-skipped,.st-dropped{background:#eef1f6;color:#6b7280}
   .bd-user{background:#e6effe;color:#1e429f}
   .bd-recon{background:#def7ec;color:#03543f}
   .bd-recommendation{background:#fdf6cf;color:#7a5d00}

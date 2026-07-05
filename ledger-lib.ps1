@@ -31,12 +31,12 @@ function Get-IssueClusterPlan([string]$Db, [int]$MaxI, [int]$MaxF) {
 
     # paths owned by an ACTIVE worktree (in-flight) - same semantics as 'issue next'
     $claimed = [System.Collections.Generic.HashSet[string]]::new()
-    foreach ($p in @(& sqlite3 $Db "SELECT DISTINCT path FROM issue_target WHERE ownership='owns' AND issue_number IN ($(ActiveMemberIssuesSql $activeStatuses));")) {
+    foreach ($p in @(& sqlite3 -cmd ".timeout 8000" $Db "SELECT DISTINCT path FROM issue_target WHERE ownership='owns' AND issue_number IN ($(ActiveMemberIssuesSql $activeStatuses));")) {
         if ($p) { [void]$claimed.Add($p) }
     }
 
     # approved issues not already owned by an active worktree, priority-ordered (user-origin, severity, number)
-    $rows = @(& sqlite3 -separator '|' $Db "SELECT number, COALESCE(track,''), origin, COALESCE(severity,'-'), substr(replace(title,'|','/'),1,42) FROM issue WHERE review_status='approved' AND number NOT IN ($(ActiveMemberIssuesSql $activeStatuses)) ORDER BY (origin='user') DESC, $sevCase, number;")
+    $rows = @(& sqlite3 -cmd ".timeout 8000" -separator '|' $Db "SELECT number, COALESCE(track,''), origin, COALESCE(severity,'-'), substr(replace(title,'|','/'),1,42) FROM issue WHERE review_status='approved' AND number NOT IN ($(ActiveMemberIssuesSql $activeStatuses)) ORDER BY (origin='user') DESC, $sevCase, number;")
 
     $meta = @{}; $ownPaths = @{}; $rank = @{}
     $eligible = [System.Collections.Generic.List[int]]::new()
@@ -49,7 +49,7 @@ function Get-IssueClusterPlan([string]$Db, [int]$MaxI, [int]$MaxF) {
         $meta[$num] = [pscustomobject]@{ Origin = $f[2]; Sev = $f[3]; Title = $f[4] }
         $rank[$num] = $idx; $idx++
         if ($track -ne 'simple') { $notGrouped += [pscustomobject]@{ Issue = $num; Tag = '[complex]' }; continue }
-        $paths = @(& sqlite3 $Db "SELECT path FROM issue_target WHERE issue_number=$num AND ownership='owns';" | Where-Object { $_ })
+        $paths = @(& sqlite3 -cmd ".timeout 8000" $Db "SELECT path FROM issue_target WHERE issue_number=$num AND ownership='owns';" | Where-Object { $_ })
         if (-not $paths.Count) { $notGrouped += [pscustomobject]@{ Issue = $num; Tag = '[no owned paths]' }; continue }
         $blocked = $null
         foreach ($p in $paths) { if ($claimed.Contains($p)) { $blocked = $p; break } }
@@ -75,7 +75,7 @@ function Get-IssueClusterPlan([string]$Db, [int]$MaxI, [int]$MaxF) {
     $eligSet = [System.Collections.Generic.HashSet[int]]::new()
     foreach ($n in $eligible) { [void]$eligSet.Add($n) }
     foreach ($num in $eligible) {
-        foreach ($dStr in @(& sqlite3 $Db "SELECT related_number FROM issue_link WHERE issue_number=$num AND kind='depends-on';" | Where-Object { $_ })) {
+        foreach ($dStr in @(& sqlite3 -cmd ".timeout 8000" $Db "SELECT related_number FROM issue_link WHERE issue_number=$num AND kind='depends-on';" | Where-Object { $_ })) {
             $d = [int]$dStr
             if ($eligSet.Contains($d)) { [void]$adj[$num].Add($d); [void]$adj[$d].Add($num) }
         }
@@ -125,10 +125,10 @@ function Get-IssueClusterPlan([string]$Db, [int]$MaxI, [int]$MaxF) {
 
     # advisory siblings: open (proposed) findings/recs matched to a cluster by scope-path (strong) or area (weak)
     $sib = @()
-    foreach ($r in @(& sqlite3 -separator '|' $Db "SELECT id, COALESCE(severity,'-'), replace(COALESCE(scope,''),'|','/'), replace(COALESCE(topic,''),'|','/'), substr(replace(title,'|','/'),1,40) FROM finding WHERE status='proposed';")) {
+    foreach ($r in @(& sqlite3 -cmd ".timeout 8000" -separator '|' $Db "SELECT id, COALESCE(severity,'-'), replace(COALESCE(scope,''),'|','/'), replace(COALESCE(topic,''),'|','/'), substr(replace(title,'|','/'),1,40) FROM finding WHERE status='proposed';")) {
         if ($r) { $g = $r -split '\|', 5; $sib += [pscustomobject]@{ Type = 'finding'; Id = [int]$g[0]; Sev = $g[1]; Scope = $g[2]; Area = $g[3]; Title = $g[4] } }
     }
-    foreach ($r in @(& sqlite3 -separator '|' $Db "SELECT id, COALESCE(severity,'-'), replace(COALESCE(scope,''),'|','/'), replace(COALESCE(area,''),'|','/'), substr(replace(title,'|','/'),1,40) FROM recommendation WHERE status='proposed';")) {
+    foreach ($r in @(& sqlite3 -cmd ".timeout 8000" -separator '|' $Db "SELECT id, COALESCE(severity,'-'), replace(COALESCE(scope,''),'|','/'), replace(COALESCE(area,''),'|','/'), substr(replace(title,'|','/'),1,40) FROM recommendation WHERE status='proposed';")) {
         if ($r) { $g = $r -split '\|', 5; $sib += [pscustomobject]@{ Type = 'rec'; Id = [int]$g[0]; Sev = $g[1]; Scope = $g[2]; Area = $g[3]; Title = $g[4] } }
     }
     $sevRank = @{ 'Critical' = 0; 'High' = 1; 'Medium' = 2; 'Low' = 3 }
@@ -144,7 +144,7 @@ function Get-IssueClusterPlan([string]$Db, [int]$MaxI, [int]$MaxF) {
         }
         $labelTokens = @()
         foreach ($m in $cl.Members) {
-            $lab = (& sqlite3 $Db "SELECT COALESCE(labels,'') FROM issue WHERE number=$m;")
+            $lab = (& sqlite3 -cmd ".timeout 8000" $Db "SELECT COALESCE(labels,'') FROM issue WHERE number=$m;")
             $labelTokens += @($lab -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         }
         $areaNeedles = @(@($dirs + $labelTokens) | Where-Object { $_ } | Sort-Object -Unique)
@@ -221,24 +221,24 @@ function Get-BatchFirePlan {
 # rollups. Short free-text fields are pipe-joined (| -> / , the existing convention); spec/plan are read raw.
 function Get-ProjectPlan([string]$Db, [string]$Slug) {
     $s = q $Slug
-    $row = (& sqlite3 -separator '|' $Db "SELECT id, slug, $(SqlText 'name'), $(SqlText "COALESCE(intent,'')"), status, repo_kind, $(SqlText "COALESCE(synopsis,'')"), COALESCE(planner_worktree,'') FROM project WHERE slug='$s';")
+    $row = (& sqlite3 -cmd ".timeout 8000" -separator '|' $Db "SELECT id, slug, $(SqlText 'name'), $(SqlText "COALESCE(intent,'')"), status, repo_kind, $(SqlText "COALESCE(synopsis,'')"), COALESCE(planner_worktree,'') FROM project WHERE slug='$s';")
     if (-not $row) { return $null }
     $f = $row -split '\|', 8
     $projId = [int]$f[0]
-    $spec = (& sqlite3 $Db "SELECT COALESCE(spec,'') FROM project WHERE id=$projId;") -join "`n"
-    $plan = (& sqlite3 $Db "SELECT COALESCE(plan,'') FROM project WHERE id=$projId;") -join "`n"
+    $spec = (& sqlite3 -cmd ".timeout 8000" $Db "SELECT COALESCE(spec,'') FROM project WHERE id=$projId;") -join "`n"
+    $plan = (& sqlite3 -cmd ".timeout 8000" $Db "SELECT COALESCE(plan,'') FROM project WHERE id=$projId;") -join "`n"
     $phases = [System.Collections.Generic.List[object]]::new()
-    foreach ($pr in @(& sqlite3 -separator '|' $Db "SELECT id, position, $(SqlText 'name'), $(SqlText "COALESCE(goal,'')"), status, $(SqlText "COALESCE(gate_note,'')") FROM phase WHERE project_id=$projId ORDER BY position;")) {
+    foreach ($pr in @(& sqlite3 -cmd ".timeout 8000" -separator '|' $Db "SELECT id, position, $(SqlText 'name'), $(SqlText "COALESCE(goal,'')"), status, $(SqlText "COALESCE(gate_note,'')") FROM phase WHERE project_id=$projId ORDER BY position;")) {
         if (-not $pr) { continue }
         $pf = $pr -split '\|', 6
         $phaseId = [int]$pf[0]
         $tasks = [System.Collections.Generic.List[object]]::new()
-        foreach ($tr in @(& sqlite3 -separator '|' $Db "SELECT id, $(SqlText 'name'), track, status, COALESCE(worktree,''), COALESCE(branch,''), COALESCE(pr,'') FROM task WHERE phase_id=$phaseId ORDER BY id;")) {
+        foreach ($tr in @(& sqlite3 -cmd ".timeout 8000" -separator '|' $Db "SELECT id, $(SqlText 'name'), track, status, COALESCE(worktree,''), COALESCE(branch,''), COALESCE(pr,'') FROM task WHERE phase_id=$phaseId ORDER BY id;")) {
             if (-not $tr) { continue }
             $tf = $tr -split '\|', 7
             $taskId = [int]$tf[0]
-            $owns  = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
-            $reads = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
+            $owns  = @(& sqlite3 -cmd ".timeout 8000" $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
+            $reads = @(& sqlite3 -cmd ".timeout 8000" $Db "SELECT path FROM task_target WHERE task_id=$taskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
             $tasks.Add([pscustomobject]@{ Id = $taskId; Name = $tf[1]; Track = $tf[2]; Status = $tf[3]; Worktree = $tf[4]; Branch = $tf[5]; Pr = $tf[6]; Owns = $owns; Reads = $reads })
         }
         $phases.Add([pscustomobject]@{ Id = $phaseId; Position = [int]$pf[1]; Name = $pf[2]; Goal = $pf[3]; Status = $pf[4]; GateNote = $pf[5]; Tasks = @($tasks) })
@@ -249,7 +249,7 @@ function Get-ProjectPlan([string]$Db, [string]$Slug) {
 # Read-only: one task flattened with its phase + project + owned/read paths. Returns $null if no such task.
 # Backs new-worktree.ps1 -Task (the gate decision + worktree naming + TASK.md), which only knows the task id.
 function Get-TaskDetail([string]$Db, [int]$TaskId) {
-    $row = (& sqlite3 -separator '|' $Db @"
+    $row = (& sqlite3 -cmd ".timeout 8000" -separator '|' $Db @"
 SELECT t.id, $(SqlText 't.name'), t.track, t.status, COALESCE(t.worktree,''), COALESCE(t.branch,''), COALESCE(t.pr,''),
        ph.id, ph.position, $(SqlText 'ph.name'), ph.status,
        p.id, p.slug, $(SqlText 'p.name'), p.status, $(SqlText "COALESCE(p.synopsis,'')")
@@ -257,9 +257,9 @@ FROM task t JOIN phase ph ON ph.id=t.phase_id JOIN project p ON p.id=t.project_i
 "@)
     if (-not $row) { return $null }
     $f = $row -split '\|', 16
-    $brief = (& sqlite3 $Db "SELECT COALESCE(brief,'') FROM task WHERE id=$TaskId;") -join "`n"
-    $owns  = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
-    $reads = @(& sqlite3 $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
+    $brief = (& sqlite3 -cmd ".timeout 8000" $Db "SELECT COALESCE(brief,'') FROM task WHERE id=$TaskId;") -join "`n"
+    $owns  = @(& sqlite3 -cmd ".timeout 8000" $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='owns'  ORDER BY path;" | Where-Object { $_ })
+    $reads = @(& sqlite3 -cmd ".timeout 8000" $Db "SELECT path FROM task_target WHERE task_id=$TaskId AND ownership='reads' ORDER BY path;" | Where-Object { $_ })
     [pscustomobject]@{
         Id = [int]$f[0]; Name = $f[1]; Brief = $brief; Track = $f[2]; Status = $f[3]; Worktree = $f[4]; Branch = $f[5]; Pr = $f[6]
         PhaseId = [int]$f[7]; PhasePosition = [int]$f[8]; PhaseName = $f[9]; PhaseStatus = $f[10]
@@ -347,7 +347,7 @@ function Get-PhaseFireCommands {
 # the work it AVOIDED, the PARALLELISM it gained, and coverage. Returns a flat pscustomobject; rendered by
 # 'review-coverage.ps1 impact' and reused by hub-digest.ps1. Every field is a plain count (0 when empty).
 function Get-ImpactMetrics([string]$Db) {
-    $I = { param($sql) $r = (& sqlite3 $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { 0 } else { [int]$r } }
+    $I = { param($sql) $r = (& sqlite3 -cmd ".timeout 8000" $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { 0 } else { [int]$r } }
     $done = "('merged','retired')"
 
     # --- shipped ---
@@ -414,8 +414,8 @@ function Get-ImpactMetrics([string]$Db) {
 # Read-only: flow/cycle-time metrics from the issue timestamps (synced -> reviewed -> approved -> merged)
 # plus throughput and current backlog. Durations are AVG minutes (null when no sample). Reused by hub-digest.ps1.
 function Get-VelocityMetrics([string]$Db) {
-    $F = { param($sql) $r = (& sqlite3 $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { $null } else { [double]$r } }
-    $I = { param($sql) $r = (& sqlite3 $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { 0 } else { [int]$r } }
+    $F = { param($sql) $r = (& sqlite3 -cmd ".timeout 8000" $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { $null } else { [double]$r } }
+    $I = { param($sql) $r = (& sqlite3 -cmd ".timeout 8000" $Db $sql); if ([string]::IsNullOrWhiteSpace("$r")) { 0 } else { [int]$r } }
 
     # avg stage durations (minutes) over issues that have both endpoints
     $reviewMin = & $F "SELECT AVG((julianday(reviewed_at)-julianday(synced_at))*1440) FROM issue WHERE synced_at IS NOT NULL AND reviewed_at IS NOT NULL;"
