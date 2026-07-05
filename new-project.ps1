@@ -66,8 +66,7 @@ if ($NewRepo) {
     #    is fatal here (and recovery is to finish inside the new hub, so name that command in the error).
     & (Join-Path $spec.HubPath 'setup-hub.ps1') -NewRepo $spec.Repo -Yes
     $setupExit = $LASTEXITCODE
-    $innerDb = Join-Path $spec.HubPath '.review\coverage.db'
-    if (-not (Test-Path (Join-Path $spec.HubPath '.bare')) -or -not (Test-Path $innerDb)) {
+    if (-not (Test-DeploymentBootstrapped -HubPath $spec.HubPath)) {
         throw "bootstrap did not produce a usable deployment at $($spec.HubPath) (setup-hub exit $setupExit; .bare or ledger missing). Fix the blockers it reported, then run inside it:  new-project.ps1 -Name '$Name' -RepoKind new"
     }
     if ($setupExit) { Write-Host "  note: setup-hub reported blockers (exit $setupExit) but the deployment exists; continuing. Run hub-doctor.ps1 in $($spec.HubPath) to review." -ForegroundColor Yellow }

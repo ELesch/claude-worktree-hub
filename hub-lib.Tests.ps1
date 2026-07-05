@@ -66,3 +66,26 @@ Describe 'Resolve-NewRepoSpec' {
         { Resolve-NewRepoSpec -NewRepo 'me/.github' } | Should -Not -Throw
     }
 }
+
+Describe 'Test-DeploymentBootstrapped' {
+    # the success criterion new-project.ps1 -NewRepo judges its bootstrap by (M4 nit #4): a usable deployment
+    # has BOTH a bare repo (.bare) and its ledger (.review\coverage.db). Existence, not setup-hub's global
+    # doctor verdict (a stray prereq blocker can fail that even when the repo+ledger were created fine).
+    It 'is true only when both .bare and the ledger exist' {
+        $hub = Join-Path $TestDrive 'dep'
+        New-Item -ItemType Directory -Force -Path (Join-Path $hub '.bare') | Out-Null
+        New-Item -ItemType Directory -Force -Path (Join-Path $hub '.review') | Out-Null
+        Test-DeploymentBootstrapped -HubPath $hub | Should -BeFalse   # ledger still missing
+        Set-Content (Join-Path $hub '.review\coverage.db') 'x'
+        Test-DeploymentBootstrapped -HubPath $hub | Should -BeTrue    # both present
+    }
+    It 'is false when .bare is missing even if the ledger exists' {
+        $hub = Join-Path $TestDrive 'dep2'
+        New-Item -ItemType Directory -Force -Path (Join-Path $hub '.review') | Out-Null
+        Set-Content (Join-Path $hub '.review\coverage.db') 'x'
+        Test-DeploymentBootstrapped -HubPath $hub | Should -BeFalse
+    }
+    It 'is false for a nonexistent deployment path' {
+        Test-DeploymentBootstrapped -HubPath (Join-Path $TestDrive 'nope') | Should -BeFalse
+    }
+}

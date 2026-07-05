@@ -2,7 +2,7 @@
   hub-lib.ps1 - shared helpers for the claude-worktree-hub.
   Dot-source it:  . "$PSScriptRoot\hub-lib.ps1"
   Functions: ConvertTo-Slug, Get-IssueAttachmentUrls, Save-IssueImages,
-             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Add-HubExclude, Copy-HubExperts
+             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Test-DeploymentBootstrapped, Add-HubExclude, Copy-HubExperts
   Requires $HubConfig in scope: dot-source hub-config.ps1 before hub-lib.ps1.
 #>
 
@@ -61,6 +61,16 @@ function Resolve-NewRepoSpec {
         CloneUrl = "https://github.com/$owner/$name.git"
         HubPath  = $hub
     }
+}
+
+function Test-DeploymentBootstrapped {
+    # True when a hub deployment dir has BOTH a bootstrapped bare repo (.bare) and its ledger (coverage.db).
+    # This is the success criterion new-project.ps1 -NewRepo judges its bootstrap by — an existence check,
+    # deliberately NOT setup-hub's global doctor verdict (a stray prereq / base-worktree blocker can fail that
+    # even when the repo + ledger were created fine). Extracted here so the decision is unit-testable; the
+    # overlay + gh-repo-create + re-dispatch around it are irreducibly integration-only.
+    param([Parameter(Mandatory)][string]$HubPath)
+    (Test-Path (Join-Path $HubPath '.bare')) -and (Test-Path (Join-Path $HubPath '.review\coverage.db'))
 }
 
 function Get-UnapprovedIssues {
