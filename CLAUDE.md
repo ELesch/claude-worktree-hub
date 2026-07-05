@@ -299,7 +299,8 @@ the CLI (`project show` / `project plan`) and the explorer.
 2. **Plan (gated)** — the planner confirms necessity (`hub-principal`), researches (existing repo) or architects
    from `PRODUCT.md` (new repo), and **stages the spec + plan + phases + tasks INTO the ledger** (`project
    set-spec/set-plan`, `phase add`, `task add`, `task target`). It **owns the guarantee that a phase's tasks are
-   file-disjoint** (the hub runs no overlap engine — `fire-phase` only warns). It writes **no product code**,
+   file-disjoint** (the hub runs no overlap engine — `fire-phase` warns on a same-path collision in preview and
+   refuses to fire on it unless `-Force`). It writes **no product code**,
    opens **no PR**, and **STOPS at the plan gate**.
 3. **Approve (the PLAN GATE — human checkpoint)** — review the staged plan (`project show -Slug <s>` / `project
    plan -Slug <s>`), then `project approve -Slug <s>` (transitions `plan-gate → approved` and gates phase 1). No

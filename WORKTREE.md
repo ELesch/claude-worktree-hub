@@ -128,7 +128,7 @@ ledger**; you commit **no product code** and open **no PR** (`plan/<slug>` is sc
    & <hub>\review-coverage.ps1 task target -Task <taskId> -Targets '<owned;owned2>' -Reads '<shared>'
    ```
    **You own intra-phase file-disjointness.** The hub runs **no** overlap engine for tasks — `fire-phase.ps1`
-   only emits an advisory warning if two tasks in a phase declare the same owned path. Right-size each task so it
+   flags a same-owned-path collision as advisory in preview but **refuses to fire on it unless `-Force`**. Right-size each task so it
    is **one file-disjoint worktree**; list shared/integration files as **`-Reads`**, never `-Targets`.
 4. **GATE (the plan gate) — stage the plan, then STOP.** This is the hub's **plan gate**: no phase fires until
    the orchestrator approves. Set the gate and wait for the user's approval; fire nothing, write no product code:
