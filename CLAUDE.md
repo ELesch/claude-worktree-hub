@@ -70,6 +70,8 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── hub-checks.ps1           <- shared readiness-check library (single source of truth for "ready")
 ├── new-worktree.ps1         <- helper: provision a worktree (use -Issue <N> for issue work)
 ├── new-batch.ps1            <- helper: PLAN-AND-FIRE a batch — compose a wave, preview, fire the fleet (one worktree per set)
+├── new-project.ps1          <- helper: stand up a PROJECT — create the ledger project + launch a GATED planner worktree (plans into the ledger, stops at the plan gate); -NewRepo bootstraps a brand-new repo+deployment first
+├── fire-phase.ps1           <- helper: FIRE a project phase — one worktree per ledger-staged task (preview by default; -Fire to launch), the project-lane sibling of new-batch.ps1
 ├── remove-worktree.ps1      <- helper: tear a worktree down (worktree + branch only; leaves window + folder)
 ├── retire-worktree.ps1      <- helper: FULLY retire finished worktree(s) (kill terminal + remove + rm -rf + branch + prune)
 ├── cleanup-worktree-processes.ps1 <- helper: COMPLETE sweep of processes left by CLOSED worktrees (dry-run default; -Execute)
@@ -79,6 +81,7 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── handoff.ps1              <- helper: after the gate, hand a planner off to a FRESH executor session (resets context)
 ├── new-recon.ps1            <- helper: create + launch a READ-ONLY recon (discovery) worktree (proposes/files issues)
 ├── launch-recon-fleet.ps1   <- helper: launch a FLEET of recon worktrees (one per surface) for a token burst
+├── product.ps1              <- helper: view / append the product brief (PRODUCT.md) that the hub-product-* & hub-principal experts ground their advice in
 ├── review-coverage.ps1      <- helper: SQLite coverage ledger (topics/findings/activity) + scheduler
 ├── ledger-to-html.ps1       <- helper: render the OPEN ledger items (issues/findings/recs/worktrees) to ONE self-contained HTML dashboard + open in Chrome
 ├── ledger-explorer.ps1      <- helper: render the ENTIRE ledger (all tables) to ONE interactive offline HTML explorer (per-entity faceted views + a click-to-traverse detail drawer; Overview IMPACT band + per-issue JOURNEY) + open in Chrome
@@ -90,6 +93,8 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── agent-*\                 <- one isolated worktree per parallel task (created on demand)
 ├── issue-<N>-*\             <- issue worktree; also contains ISSUE.md + issue-assets\ (git-excluded)
 ├── cluster-<lowest>-*\      <- grouped wave: one worktree owning several approved issues (ISSUE-<n>.md per member + ISSUES.md)
+├── planner-<slug>\          <- gated PLANNER worktree: writes the spec+plan+phases+tasks into the ledger, stops at the plan gate (no product code; the plan/<slug> branch is scratch)
+├── task-<TID>-*\            <- project TASK worktree; carries TASK.md (brief + owned/read paths, git-excluded); one PR to the default branch, no Fixes # line
 ├── recon-<surface>\         <- read-only recon (discovery) worktree; proposes issues, files on approval
 └── <parent>--<piece>\       <- child worktree spawned by a complex parent (branch off parent)
 ```
@@ -195,6 +200,13 @@ fan-out (one subagent per finding); it writes only verdicts/links to the ledger,
 .\new-batch.ps1                                              # PREVIEW the next plan-and-fire wave (read-only); -Fire [-Yes] to launch; -Exclude/-Only/-MaxSets to edit
 .\review-coverage.ps1 batch set -Id N [-Title l -Status in-process|merged|retired|aborted -Note '..'] | batch show -Id N | batch list   # batch tier
 .\review-coverage.ps1 register -Worktree w -WType solver -Issue N -Branch b -Batch N   # stamp a worktree's batch (new-batch does this per set)
+# --- project lane (multi-phase initiative: project -> phase -> task; the planner stages it, you gate, fire-phase fires it) ---
+.\new-project.ps1 -Name 'Neon Snake game' -Intent '..'       # create the project + launch a GATED planner worktree (plans INTO the ledger, STOPS at the plan gate); -NewRepo owner/name bootstraps a brand-new repo+deployment first; -DryRun previews
+.\review-coverage.ps1 project list | project show -Slug s | project plan -Slug s   # review the staged plan: phases, tasks, owned/read paths, spec/plan text
+.\review-coverage.ps1 project approve -Slug s                # the PLAN GATE (human checkpoint): plan-gate -> approved; gates phase 1 (clears fire-phase)
+.\fire-phase.ps1 -Project s [-Phase N]                       # PREVIEW the gated phase's tasks (read-only); -Fire [-Yes] provisions one worktree per task; -Only/-Exclude to edit the wave
+.\review-coverage.ps1 phase set -Id N -Status merged | phase advance -Slug s        # per phase: mark merged, then advance = the PHASE GATE (phase N+1 waits until N merged)
+.\review-coverage.ps1 task set -Id N -Status merged          # per task at merge (planner-facing CRUD stages the plan: project set-spec/set-plan, phase add, task add, task target)
 ```
 Worktree-facing (recon agents call): `activity -Worktree w -WType recon -Event started`,
 `finding -Worktree w -Topic t -Title … -Severity … …`, `complete -Topic t -Worktree w`.
@@ -264,6 +276,57 @@ a wave, **`new-batch.ps1`** persists and fires it:
 - **Track it:** `review-coverage.ps1 monitor` shows an Open-batches section + a batch column; `batch show -Id N`
   lists the batch's worktrees and their member issues; the explorer + dashboard have a Batch view/column.
 - **Lifecycle:** `in-process → merged → retired | aborted`, set with `review-coverage.ps1 batch set -Id N -Status …`.
+
+### Project lane: multi-phase initiatives (project → phase → task)
+
+The **project lane** is the hub's top planning tier — a **parallel lane to the issue/batch lanes** (not a
+wrapper) for work too big or too coherent to run as discrete backlog items: **highly complex / wide-blast-radius
+initiatives** and **building a new app from scratch**. Where the issue lane deploys *individual* approved issues
+and a batch fires a *wave* of them, a **project** stages one initiative as an ordered set of **phases**, each a
+file-disjoint set of **tasks**, and fires it **one phase at a time** — with everything (spec, plan, phases,
+tasks, owned paths) persisted in the ledger.
+
+**The model.** `project → phase → task → worktree`. A project has ordered **phases** (linear by position); a
+phase has **tasks** made **file-disjoint by construction**; each task becomes **one worktree → one PR**. The
+`spec`/`plan` live as TEXT on the project row (single source of truth), so the whole initiative is readable from
+the CLI (`project show` / `project plan`) and the explorer.
+
+**The rhythm** (drivers: `new-project.ps1`, `fire-phase.ps1`; CLI: `review-coverage.ps1 project|phase|task`):
+
+1. **Stand up** — `.\new-project.ps1 -Name '<initiative>' -Intent '<why>'` creates the project row and launches
+   a **gated PLANNER worktree** (`planner-<slug>`). `-NewRepo owner/name` first bootstraps a brand-new repo +
+   its own hub deployment, then plans inside it.
+2. **Plan (gated)** — the planner confirms necessity (`hub-principal`), researches (existing repo) or architects
+   from `PRODUCT.md` (new repo), and **stages the spec + plan + phases + tasks INTO the ledger** (`project
+   set-spec/set-plan`, `phase add`, `task add`, `task target`). It **owns the guarantee that a phase's tasks are
+   file-disjoint** (the hub runs no overlap engine — `fire-phase` warns on a same-path collision in preview and
+   refuses to fire on it unless `-Force`). It writes **no product code**,
+   opens **no PR**, and **STOPS at the plan gate**.
+3. **Approve (the PLAN GATE — human checkpoint)** — review the staged plan (`project show -Slug <s>` / `project
+   plan -Slug <s>`), then `project approve -Slug <s>` (transitions `plan-gate → approved` and gates phase 1). No
+   phase fires until the project is `approved`.
+4. **Fire a phase** — `.\fire-phase.ps1 -Project <s>` previews the gated phase (read-only); `-Fire -Yes`
+   provisions **one worktree per task** (`task-<TID>-*`, via `new-worktree.ps1 -Task`) and launches each with the
+   **task-solver prompt**. Task-solvers skip the stage-one necessity gate (decided at the plan gate) and add no
+   `Fixes #` line; each still runs the stage-two pre-PR review and opens its own PR.
+5. **Merge → advance** — merge each task PR (the usual **merge → migrate**), then `task set -Id <TID> -Status
+   merged`. When the phase's **last** task merges, `phase set -Id <phaseId> -Status merged` then **`phase advance
+   -Slug <s>`** (the **PHASE GATE**) marks it done and gates the next phase — which `fire-phase` then fires. The
+   last phase advancing flips the project `done`.
+
+**Two hard gates** bracket every phase: the **plan gate** (`project approve` — nothing fires until the project is
+approved) and the **phase gate** (`phase advance` — phase N+1 can't fire until phase N is `merged`; `-Force`
+overrides, emergencies only). Both are enforced in `fire-phase.ps1` and `new-worktree.ps1 -Task`.
+
+**When to reach for it.** Use a project when one **coherent initiative** needs staged, gated, multi-wave
+execution (or a **brand-new app**); use the **issue/batch lanes** for discrete, independently-shippable backlog
+items. The lanes coexist — a project's tasks are ledger-native (no GitHub issue per task).
+
+The canonical **planner** and **task-solver** seed prompts are under *"Project-lane seed prompts (planner &
+task-solver)"* below; the **merge → rollup → advance** runbook is *"Project phases: task merge → phase rollup →
+advance"* under Merging; the planner/task-solver **standing rules** are `WORKTREE.md` §3a. Full design:
+`docs/superpowers/specs/2026-07-03-projects-phases-tasks-design.md` and the milestone plans under
+`docs/superpowers/plans/`.
 
 ---
 
