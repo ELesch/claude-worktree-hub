@@ -229,8 +229,8 @@ $template = @'
   .sev-low{background:#e6effe;color:#1e429f;border-color:#c3d7fb}
   /* status */
   .st-blocked,.st-failed{background:#fde8e8;color:#9b1c1c}
-  .st-proposed,.st-spec-gate{background:#fdf6cf;color:#7a5d00}
-  .st-reviewed,.st-working,.st-registered,.st-synced{background:#e6effe;color:#1e429f}
+  .st-proposed,.st-spec-gate,.st-plan-gate{background:#fdf6cf;color:#7a5d00}
+  .st-reviewed,.st-working,.st-registered,.st-synced,.st-planning,.st-in-progress{background:#e6effe;color:#1e429f}
   .st-approved,.st-merged{background:#def7ec;color:#03543f}
   .st-pr-open,.st-filed{background:#edebfe;color:#5521b5}
   /* origin */
