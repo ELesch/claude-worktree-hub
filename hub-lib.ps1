@@ -46,6 +46,11 @@ function Resolve-NewRepoSpec {
         throw "-NewRepo must be 'owner/name' with a valid GitHub owner and repo (got '$NewRepo')."
     }
     $owner, $name = $spec.Split('/', 2)
+    # the char-class above still admits path components and the reserved .git suffix; reject them
+    # explicitly (a valid leading-dot name like '.github' is preserved — it is neither all-dots nor *.git).
+    if ($name -match '^\.+$' -or $name -match '\.git$') {
+        throw "-NewRepo repo name '$name' is invalid: a GitHub repo can't be '.', '..', or end in '.git'."
+    }
     $hub = if ($HubPath) { $HubPath }
            elseif ($SiblingOf) { Join-Path (Split-Path $SiblingOf -Parent) "$name-hub" }
            else { "$name-hub" }

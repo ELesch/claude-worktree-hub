@@ -54,4 +54,15 @@ Describe 'Resolve-NewRepoSpec' {
     It 'throws on more than one slash (a path, not owner/name)' {
         { Resolve-NewRepoSpec -NewRepo 'a/b/c' } | Should -Throw -ExpectedMessage '*owner/name*'
     }
+    It "rejects a repo name of '.' or '..' (path components, not valid repos)" {
+        { Resolve-NewRepoSpec -NewRepo 'me/.' }  | Should -Throw
+        { Resolve-NewRepoSpec -NewRepo 'me/..' } | Should -Throw
+    }
+    It "rejects a '.git' repo name and a *.git name (GitHub reserves the .git suffix)" {
+        { Resolve-NewRepoSpec -NewRepo 'me/.git' }     | Should -Throw
+        { Resolve-NewRepoSpec -NewRepo 'me/repo.git' } | Should -Throw
+    }
+    It 'still allows a valid leading-dot name like .github' {
+        { Resolve-NewRepoSpec -NewRepo 'me/.github' } | Should -Not -Throw
+    }
 }
