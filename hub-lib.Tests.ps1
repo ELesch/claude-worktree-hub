@@ -89,3 +89,14 @@ Describe 'Test-DeploymentBootstrapped' {
         Test-DeploymentBootstrapped -HubPath (Join-Path $TestDrive 'nope') | Should -BeFalse
     }
 }
+
+Describe 'hub-lib sqlite readers set a busy-timeout' {
+    # Get-UnapprovedIssues reads the ledger on the grouped-provisioning / batch approval-recheck path, racing
+    # solver worktrees writing it — the same concurrency exposure ledger-lib was hardened for. Every hub-lib
+    # `& sqlite3` must pass -cmd ".timeout 8000" so a write-locked DB waits instead of failing the read.
+    It 'has no `& sqlite3` reader without -cmd ".timeout ..." (concurrent-writer safety)' {
+        $src = Get-Content -Raw (Join-Path $PSScriptRoot 'hub-lib.ps1')
+        $bare = [regex]::Matches($src, '&\s+sqlite3\b(?![^\r\n]*\.timeout)')
+        $bare.Count | Should -Be 0 -Because 'each hub-lib sqlite3 call must include -cmd ".timeout 8000" (as ledger-lib and review-coverage do)'
+    }
+}

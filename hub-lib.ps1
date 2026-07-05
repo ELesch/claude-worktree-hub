@@ -79,7 +79,7 @@ function Get-UnapprovedIssues {
     param([Parameter(Mandatory)][string]$DbPath, [Parameter(Mandatory)][int[]]$Numbers)
     $bad = @()
     foreach ($n in $Numbers) {
-        $rs = (& sqlite3 $DbPath "SELECT COALESCE(review_status,'') FROM issue WHERE number=$n;")
+        $rs = (& sqlite3 -cmd ".timeout 8000" $DbPath "SELECT COALESCE(review_status,'') FROM issue WHERE number=$n;")
         if ($LASTEXITCODE -ne 0) { throw "sqlite3 read failed for issue $n (exit $LASTEXITCODE)" }
         if ($rs -ne 'approved') { $bad += [pscustomobject]@{ Issue = $n; Status = $(if ($rs) { $rs } else { 'not synced' }) } }
     }
