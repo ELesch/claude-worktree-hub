@@ -1,4 +1,4 @@
-# Source-consistency guards for ledger-lib.ps1 (the shared read/compose ledger library, dot-sourced by
+﻿# Source-consistency guards for ledger-lib.ps1 (the shared read/compose ledger library, dot-sourced by
 # review-coverage.ps1 / new-batch.ps1 / fire-phase.ps1). Behavioral tests for its functions live in
 # review-coverage.Tests.ps1 (they share the sqlite DB harness); this file guards a source-level property
 # those behavioral tests can't see: that every reader is concurrency-safe.

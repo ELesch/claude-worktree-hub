@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Stand up a PROJECT: create the ledger project row and launch a gated PLANNER worktree that writes the
     spec + plan + phases + tasks into the ledger, then STOPS at the plan gate for your approval.

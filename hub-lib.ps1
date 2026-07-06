@@ -1,8 +1,8 @@
-<#
+﻿<#
   hub-lib.ps1 - shared helpers for the claude-worktree-hub.
   Dot-source it:  . "$PSScriptRoot\hub-lib.ps1"
   Functions: ConvertTo-Slug, Get-IssueAttachmentUrls, Save-IssueImages,
-             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Test-DeploymentBootstrapped, Add-HubExclude, Copy-HubExperts
+             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Resolve-ProjectCommands, Test-DeploymentBootstrapped, Add-HubExclude, Copy-HubExperts
   Requires $HubConfig in scope: dot-source hub-config.ps1 before hub-lib.ps1.
 #>
 
@@ -61,6 +61,27 @@ function Resolve-NewRepoSpec {
         CloneUrl = "https://github.com/$owner/$name.git"
         HubPath  = $hub
     }
+}
+
+function Resolve-ProjectCommands {
+    <# Pure: pick the verify/test commands for a freshly-bootstrapped hub.config.json from the base
+       worktree's package.json script NAMES + the package manager. Prefers an aggregate 'verify' script;
+       otherwise composes verify from the checks the repo actually exposes (typecheck, lint) so hub-doctor
+       does not warn about a missing 'verify' script and a solver's pre-PR gate does not run a command that
+       fails. testCmd is emitted only when a 'test' script exists. Returns @{ VerifyCmd; TestCmd } with ''
+       for anything unavailable. No I/O - the caller reads package.json and passes the script names in. #>
+    param([string]$PackageManager = 'pnpm', [string[]]$Scripts = @())
+    if ($null -eq $Scripts) { $Scripts = @() }
+    $verify =
+        if ($Scripts -contains 'verify') { "$PackageManager run verify" }
+        else {
+            $parts = @()
+            if ($Scripts -contains 'typecheck') { $parts += "$PackageManager run typecheck" }
+            if ($Scripts -contains 'lint')      { $parts += "$PackageManager run lint" }
+            ($parts -join ' && ')
+        }
+    $test = if ($Scripts -contains 'test') { "$PackageManager test" } else { '' }
+    [pscustomobject]@{ VerifyCmd = $verify; TestCmd = $test }
 }
 
 function Test-DeploymentBootstrapped {

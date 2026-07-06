@@ -1,4 +1,4 @@
-<#
+﻿<#
   hub-config.ps1 - shared config loader for the claude-worktree-hub.
   Dot-source it FIRST from every hub script:  . (Join-Path $PSScriptRoot 'hub-config.ps1')
   After dot-sourcing, the caller has:

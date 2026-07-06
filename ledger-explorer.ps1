@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Render the ENTIRE review-coverage ledger (.review\coverage.db) into a single self-contained,
   interactive HTML explorer and open it in Chrome. No web server — one static file, offline.

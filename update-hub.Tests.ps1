@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     . $PSCommandPath.Replace('.Tests.ps1', '.ps1')   # dot-source update-hub.ps1 (main is guarded off)
 }
 

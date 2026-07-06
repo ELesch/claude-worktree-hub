@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Shared ledger helpers for the worktree hub. Dot-sourced by review-coverage.ps1 and new-batch.ps1.
 .DESCRIPTION

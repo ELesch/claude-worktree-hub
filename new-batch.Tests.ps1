@@ -1,4 +1,4 @@
-# Source-structure guard for new-batch.ps1's fire loop. That loop provisions worktrees + launches windows, so
+﻿# Source-structure guard for new-batch.ps1's fire loop. That loop provisions worktrees + launches windows, so
 # it is integration-only (can't be unit-run — same accepted limitation as the other fleet drivers); this guards
 # the two safety properties a regression or an update-hub overlay could silently drop — the properties
 # fire-phase.ps1's fire loop already has:

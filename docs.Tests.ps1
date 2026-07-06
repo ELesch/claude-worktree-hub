@@ -1,4 +1,4 @@
-# Doc-consistency guards for the project-lane docs (Milestone 6). Stable anchors only
+﻿# Doc-consistency guards for the project-lane docs (Milestone 6). Stable anchors only
 # (script filenames, section headings, load-bearing phrases) — never brittle full-prose matches.
 BeforeAll {
     $script:root       = $PSScriptRoot

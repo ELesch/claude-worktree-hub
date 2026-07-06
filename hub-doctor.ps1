@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Report whether the hub is fully initialized and ready to work. Read-only.
 .DESCRIPTION

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Fire a project PHASE: turn a phase's ledger-staged tasks into live worktrees (one worktree per task).
 .DESCRIPTION

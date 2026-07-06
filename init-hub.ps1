@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Bootstrap a colocated bare-repo worktree hub for a target GitHub repo.
 .DESCRIPTION
@@ -77,11 +77,14 @@ Step "Configuring fetch refspec + gc.auto=0" {
 }
 
 Step "Creating base worktree '$BaseWorktree' tracking origin/$DefaultBranch" {
-    Invoke-Git -C $Hub worktree add $BaseWorktree "origin/$DefaultBranch"
+    # `git clone --bare` already created a local head for the default branch, so a bare
+    # `worktree add <path> origin/<default>` can't create a same-named branch and would land on a
+    # DETACHED HEAD (no upstream -> hub-doctor's "base worktree + upstream" blocker, and setup-hub
+    # would exit non-zero on a clean first run). Create/reset the local branch AT origin/<default> and
+    # check it out WITH tracking in one step, so the base worktree comes up on-branch, tracking origin.
+    Invoke-Git -C $Hub worktree add --track -B $DefaultBranch $BaseWorktree "origin/$DefaultBranch"
+    # Belt-and-suspenders for older gits: re-affirm the upstream; warn (don't fail) if it didn't take.
     & git -C (Join-Path $Hub $BaseWorktree) branch --set-upstream-to="origin/$DefaultBranch" $DefaultBranch 2>$null | Out-Null
-    # Don't hard-fail (worktree add from a remote ref may leave a detached HEAD with no local branch to
-    # set upstream on), but don't swallow it silently either - the "no tracking information" lesson is
-    # exactly what this line prevents, so surface a warning if it didn't take.
     if ($LASTEXITCODE -ne 0) {
         Write-Host "    note: could not set upstream for '$DefaultBranch' - verify with: git -C $BaseWorktree status -sb (run 'git branch --set-upstream-to=origin/$DefaultBranch $DefaultBranch' inside it if needed)." -ForegroundColor Yellow
     }
@@ -93,7 +96,24 @@ Step "Generating hub.config.json" {
     $tpl = Get-Content (Join-Path $Hub 'hub.config.example.json') -Raw | ConvertFrom-Json
     $tpl.repo = $Repo; $tpl.cloneUrl = $CloneUrl; $tpl.defaultBranch = $DefaultBranch
     $tpl.baseWorktree = $BaseWorktree; $tpl.packageManager = $PackageManager
-    $tpl.installCmd = "$PackageManager install"; $tpl.verifyCmd = "$PackageManager run verify"; $tpl.testCmd = "$PackageManager test"
+    $tpl.installCmd = "$PackageManager install"
+    # Derive verify/test from the base worktree's ACTUAL package.json scripts rather than hard-coding a
+    # 'verify' script many repos lack (hub-doctor would warn, and a solver's pre-PR gate would fail).
+    # Fall back to the package-manager defaults only when there's no package.json to read.
+    $pkgJson = Join-Path (Join-Path $Hub $BaseWorktree) 'package.json'
+    if (Test-Path $pkgJson) {
+        $scripts = @()
+        try {
+            $sObj = (Get-Content $pkgJson -Raw | ConvertFrom-Json).scripts
+            if ($sObj) { $scripts = @($sObj.PSObject.Properties.Name) }
+        }
+        catch { $scripts = @() }
+        $cmds = Resolve-ProjectCommands -PackageManager $PackageManager -Scripts $scripts
+        $tpl.verifyCmd = $cmds.VerifyCmd; $tpl.testCmd = $cmds.TestCmd
+    }
+    else {
+        $tpl.verifyCmd = "$PackageManager run verify"; $tpl.testCmd = "$PackageManager test"
+    }
     ($tpl | ConvertTo-Json -Depth 6) | Set-Content -Path $cfgPath -Encoding utf8
 }
 

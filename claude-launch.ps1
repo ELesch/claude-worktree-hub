@@ -1,4 +1,4 @@
-<#
+﻿<#
   claude-launch.ps1 - bundled session launcher for the hub.
   Forwards ALL arguments straight to `claude`. If the user has a personal
   tab-color hook (~/.claude/hooks/claude-color.ps1) AND launch.tabColor is true,

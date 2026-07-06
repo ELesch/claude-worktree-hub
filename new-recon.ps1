@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Create + launch a READ-ONLY RECON (discovery) worktree for a surface (optionally a single lens).
 .DESCRIPTION

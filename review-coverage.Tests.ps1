@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     $script:rc = $PSCommandPath.Replace('.Tests.ps1', '.ps1')   # path to review-coverage.ps1
     function New-TempDb {
         $p = Join-Path $TestDrive ("cov-" + [guid]::NewGuid().ToString('N') + ".db")

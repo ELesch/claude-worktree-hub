@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Render a 2-column "Step | Result" report as a nicely aligned Unicode box table.
 .DESCRIPTION

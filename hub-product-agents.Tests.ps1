@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     $script:AgentsDir = Join-Path $PSScriptRoot '.claude/agents'
     $script:Personas  = 'hub-product-owner', 'hub-product-user', 'hub-product-maintenance'
 }

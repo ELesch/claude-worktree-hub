@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Watch the ledger SQLite DB and regenerate the offline HTML explorer (and optionally the open-items
   dashboard) whenever the ledger changes. Poll-based, no server, read-only w.r.t. the DB.

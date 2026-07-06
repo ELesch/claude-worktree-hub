@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Render the OPEN items in the review-coverage ledger (.review\coverage.db) into a single
   self-contained HTML dashboard and open it in Chrome. No web server — one static file.

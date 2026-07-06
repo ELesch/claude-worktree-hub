@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Tear down an agent worktree in the hub.
 .DESCRIPTION

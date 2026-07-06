@@ -1,4 +1,4 @@
-BeforeAll { $script:p = $PSCommandPath.Replace('.Tests.ps1', '.ps1') }   # path to product.ps1
+﻿BeforeAll { $script:p = $PSCommandPath.Replace('.Tests.ps1', '.ps1') }   # path to product.ps1
 
 Describe 'product.ps1' {
     It '-Append adds a dated note to the brief' {

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Refresh THIS hub deployment's tracked tooling files from the pristine source clone.
 .DESCRIPTION

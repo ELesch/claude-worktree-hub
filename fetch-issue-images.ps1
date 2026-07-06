@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Download all image attachments from a (private) GitHub issue using gh auth.
 .DESCRIPTION
