@@ -455,14 +455,14 @@ $template = @'
     #gresults,.filters .fsearch,details.facet>summary,.facet .menu,.tile,.card{background:#171b22}
     .filters .fsearch{color:var(--ink)}
     details.facet>summary{color:#aab4c4}
-    #gresults .gh,.dhead,.paths .p code{background:#1b2230}
+    #gresults .gh,.drawer .dhead,.paths .p code{background:#1b2230}
     .clearf:hover{background:#1a2333}
     .card h3{color:#cbd3df}
     .bar .bt{background:#232a36}
     .bar .bv,.cpy{color:#9aa4b4}
-    .dhead .x,.cpy,.md code,.kbd{background:#232a36}
-    .dhead .x{color:#aab4c4}
-    .dhead .x:hover,.cpy:hover{background:#2b3342}
+    .drawer .dhead .x,.cpy,.md code,.kbd{background:#232a36}
+    .drawer .dhead .x{color:#aab4c4}
+    .drawer .dhead .x:hover,.cpy:hover{background:#2b3342}
     .chip{background:#232a36;color:#c3ccda;border-color:#2f3648}
     .chip:hover{background:#243250;border-color:#3a4a6b;color:#a8c7fb}
     .chip.dead,.chip.dead:hover{color:#6b7482;background:#161a21;border-color:#2f3648}
