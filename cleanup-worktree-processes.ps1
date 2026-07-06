@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Completely sweep and kill processes left behind by CLOSED/retired worktree sessions.
 .DESCRIPTION

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Interactive first-run setup for the claude-worktree-hub. Idempotent: re-run anytime
   to resume/repair. Does everything it can; offers fixes for the rest; ends by running

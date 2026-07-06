@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     $script:AgentsDir = Join-Path $PSScriptRoot '.claude/agents'
     $script:Reviewer  = 'hub-reviewer'
 }

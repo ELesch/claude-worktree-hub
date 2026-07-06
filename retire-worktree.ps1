@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Fully RETIRE one or more finished agent worktrees: close the terminal session, remove the worktree,
     delete the leftover folder, optionally delete the branch, and prune - the complete Windows-safe teardown

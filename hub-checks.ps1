@@ -1,4 +1,4 @@
-<#
+﻿<#
   hub-checks.ps1 - readiness check library for the claude-worktree-hub.
   The SINGLE source of truth for "what a complete hub requires".
   Pure-ish: no prompts, no mutations. Consumed by hub-doctor.ps1 and setup-hub.ps1.
@@ -195,8 +195,11 @@ function Get-HubReadiness {
                 -Detail $(if ($cfgGitOk) { 'configured' } else { 'not configured' }) -Fix '.\init-hub.ps1') )
 
     $baseOk = Test-BaseWorktree -HubRoot $HubRoot -Config $Config
+    $baseName = if ($Config -and $Config.baseWorktree) { $Config.baseWorktree } else { 'main' }
+    $defBranch = if ($Config -and $Config.defaultBranch) { $Config.defaultBranch } else { 'main' }
     $r.Add( (New-CheckResult -Name 'base worktree + upstream' -Category hub -Status (& $st $baseOk) `
-                -Detail $(if ($baseOk) { 'present + tracking' } else { 'missing/no upstream' }) -Fix '.\init-hub.ps1') )
+                -Detail $(if ($baseOk) { 'present + tracking' } else { 'missing/no upstream' }) `
+                -Fix "detached base worktree? run: git -C $baseName switch $defBranch  (init-hub can't re-run once .bare exists)") )
 
     # --- config ---
     $cfgOk = ($null -ne $Config) -and -not (Test-ConfigPlaceholder -Config $Config)

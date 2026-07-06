@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   View or append to the hub's product brief (PRODUCT.md) — the product thinking the hub-dx-product /
   hub-principal expert advisors ground their advice in. Edit PRODUCT.md directly for big changes; use

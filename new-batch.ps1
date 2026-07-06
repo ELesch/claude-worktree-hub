@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Plan-and-fire a BATCH: compose an overlap-aware wave from the ledger, preview it, and (with -Fire)
     provision + launch the whole fleet of worktree sessions in one command.

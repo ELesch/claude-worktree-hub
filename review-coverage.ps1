@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Review-coverage ledger for the worktree hub (SQLite). Central store for review topics + schedule,
     findings, and all-worktree activity.

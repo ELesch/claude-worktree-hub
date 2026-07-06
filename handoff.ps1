@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Hand a complex worktree off from its PLANNING session to a FRESH EXECUTION session, then close the
     planner window once the executor is confirmed up. Resets context / cuts token usage.

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   A one-screen, shareable digest of the hub's activity and value: a plain-English narrative synthesized
   from the ledger, followed by the Impact and Velocity boxes. Read-only.

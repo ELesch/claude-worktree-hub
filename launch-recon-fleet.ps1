@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Launch a FLEET of read-only recon worktrees - one per surface - for a large parallel deep review
     (a fast way to spend a lot of tokens on discovery). Each recon gates before filing any issues.

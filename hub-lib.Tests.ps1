@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     . $PSCommandPath.Replace('.Tests.ps1', '.ps1')   # dot-source hub-lib.ps1
 }
 
@@ -19,6 +19,36 @@ Describe 'Copy-HubExperts' {
         $hub = Join-Path $TestDrive 'hub2'; $wt = Join-Path $TestDrive 'wt2'
         New-Item -ItemType Directory -Force -Path $hub | Out-Null
         (Copy-HubExperts -Hub $hub -WtPath $wt) | Should -Be 0
+    }
+}
+
+Describe 'Resolve-ProjectCommands' {
+    It 'prefers an aggregate verify script when present' {
+        $c = Resolve-ProjectCommands -PackageManager 'pnpm' -Scripts @('verify', 'typecheck', 'lint', 'test')
+        $c.VerifyCmd | Should -Be 'pnpm run verify'
+        $c.TestCmd   | Should -Be 'pnpm test'
+    }
+    It 'composes verify from typecheck + lint when there is no verify script' {
+        $c = Resolve-ProjectCommands -PackageManager 'pnpm' -Scripts @('lint', 'typecheck', 'test')
+        $c.VerifyCmd | Should -Be 'pnpm run typecheck && pnpm run lint'
+        $c.TestCmd   | Should -Be 'pnpm test'
+    }
+    It 'uses whichever single check exists' {
+        (Resolve-ProjectCommands -Scripts @('typecheck')).VerifyCmd | Should -Be 'pnpm run typecheck'
+        (Resolve-ProjectCommands -Scripts @('lint')).VerifyCmd      | Should -Be 'pnpm run lint'
+    }
+    It 'honors the package manager' {
+        (Resolve-ProjectCommands -PackageManager 'npm' -Scripts @('typecheck', 'lint')).VerifyCmd |
+            Should -Be 'npm run typecheck && npm run lint'
+    }
+    It 'returns empty strings when nothing usable exists' {
+        $c = Resolve-ProjectCommands -Scripts @('build', 'start')
+        $c.VerifyCmd | Should -Be ''
+        $c.TestCmd   | Should -Be ''
+    }
+    It 'tolerates an empty / null script list' {
+        (Resolve-ProjectCommands -Scripts @()).VerifyCmd | Should -Be ''
+        (Resolve-ProjectCommands).TestCmd                | Should -Be ''
     }
 }
 

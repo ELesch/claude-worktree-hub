@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Provision an isolated worktree for a Claude Code agent in the hub.
 .DESCRIPTION

@@ -1,4 +1,4 @@
-# Source guard: every project/phase/task status a ledger renderer can display must have an .st-<status> CSS
+﻿# Source guard: every project/phase/task status a ledger renderer can display must have an .st-<status> CSS
 # rule, so it renders as a coloured badge and not the default/unstyled pill. Both renderers derive the badge
 # class as `st-${slug(status)}`; slug() lower-cases + hyphenates, and our statuses are already lower-hyphen
 # (e.g. 'plan-gate' -> .st-plan-gate). Behavioural render tests (seeded DB -> HTML) live in

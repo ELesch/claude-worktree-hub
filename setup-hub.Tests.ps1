@@ -1,4 +1,4 @@
-BeforeAll { $script:sh = $PSCommandPath.Replace('.Tests.ps1', '.ps1') }
+﻿BeforeAll { $script:sh = $PSCommandPath.Replace('.Tests.ps1', '.ps1') }
 
 Describe 'setup-hub.ps1 -NewRepo pass-through' {
     It 'parses with no syntax errors' {
