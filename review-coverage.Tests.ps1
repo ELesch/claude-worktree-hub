@@ -102,19 +102,6 @@ Describe 'monitor shows hub findings' {
     }
 }
 
-Describe 'ledger-to-html includes hub findings' {
-    It 'renders a Hub findings section with an open finding (no hub.config.json needed)' {
-        $db = New-TempDb
-        & $script:rc hubfind -DbPath $db -Worktree 'w' -Category prompt -Title 'stale rule about pnpm' | Out-Null
-        $html = Join-Path $TestDrive 'ledger.html'
-        $renderer = $script:rc.Replace('review-coverage.ps1', 'ledger-to-html.ps1')
-        & $renderer -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
-        $text = Get-Content $html -Raw
-        $text | Should -Match 'Hub findings'
-        $text | Should -Match 'stale rule about pnpm'
-    }
-}
-
 Describe 'verify-rec' {
     It 'stamps verdict, verified_at, and recalibrated severity onto a recommendation (status stays proposed for still-valid)' {
         $db = New-TempDb
@@ -186,60 +173,6 @@ Describe 'monitor shows consults' {
         $out = (& $script:rc monitor -DbPath $db 6>&1) -join "`n"
         $out | Should -Match 'Recent consults'
         $out | Should -Match 'hub-observability'
-    }
-}
-
-Describe 'ledger-to-html includes consults' {
-    It 'renders a Consults section with a logged decision (no hub.config.json needed)' {
-        $db = New-TempDb
-        & $script:rc consult -DbPath $db -Worktree 'w' -Expert hub-dx-product -Question 'flag name?' -Decision 'use --dry-run' -Followed yes | Out-Null
-        $html = Join-Path $TestDrive 'ledger.html'
-        $renderer = $script:rc.Replace('review-coverage.ps1', 'ledger-to-html.ps1')
-        & $renderer -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
-        $text = Get-Content $html -Raw
-        $text | Should -Match 'Consults'
-        $text | Should -Match 'flag name\?'
-    }
-}
-
-Describe 'ledger-to-html grouped worktree (+k) tag' {
-    It 'renders (+k) and links only the primary issue number (valid href)' {
-        $db = New-TempDb
-        & sqlite3 $db "INSERT INTO worktree(name,wtype,issue,status) VALUES('cluster-12-x','solver',12,'working');" | Out-Null
-        & sqlite3 $db "INSERT INTO worktree_issue(worktree,issue_number) VALUES('cluster-12-x',12),('cluster-12-x',15),('cluster-12-x',19);" | Out-Null
-        $html = Join-Path $TestDrive 'ledger-grouped.html'
-        $renderer = $script:rc.Replace('review-coverage.ps1', 'ledger-to-html.ps1')
-        & $renderer -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
-        $text = Get-Content $html -Raw
-        $text | Should -Match 'Worktrees'
-        $text | Should -Match '\(\+2\)'   # data layer: the grouped tag rides along in the embedded DATA JSON
-
-        # The dashboard builds its table client-side, so the <a href> only exists after render() runs in a
-        # browser. Evaluate the embedded cell() renderer in node to prove the grouped issue cell links the
-        # BARE primary number (a valid href) rather than the whole "12 (+2)" string (which had produced a
-        # malformed .../issues/12 (+2) URL). Falls back to the data-layer assertion if node is unavailable.
-        if (Get-Command node -ErrorAction SilentlyContinue) {
-            $js  = [regex]::Match($text, '(?s)<script>(.*?)</script>').Groups[1].Value
-            $cut = $js.IndexOf('// sort on header click')   # keep the pure fns; drop the DOM tail + render() call
-            $cut | Should -BeGreaterThan 0 -Because 'the script tail marker must exist to slice the pure renderer'
-            $harness = $js.Substring(0, $cut) +
-                "console.log(cell({type:'issuelink'}, '12 (+2)'));`n" +   # grouped wave
-                "console.log(cell({type:'issuelink'}, '7'));`n" +         # plain single issue
-                "console.log(cell({type:'issuelink'}, ''));`n"            # empty
-            $jsFile = Join-Path $TestDrive 'cell-harness.js'
-            [System.IO.File]::WriteAllText($jsFile, $harness, (New-Object System.Text.UTF8Encoding($false)))
-            $out = (& node $jsFile 2>&1)
-            $LASTEXITCODE | Should -Be 0 -Because "node should evaluate the extracted renderer: $out"
-            $lines = @($out)
-            $lines[0] | Should -Match 'href="https://github\.com/acme/widgets/issues/12"'  # clean primary href
-            $lines[0] | Should -Match '\(\+2\)'                                            # suffix preserved...
-            $lines[0] | Should -Not -Match 'issues/12 \(\+2\)'                             # ...but OUTSIDE the href
-            $lines[1] | Should -Match 'href="https://github\.com/acme/widgets/issues/7"'   # plain case unchanged
-            $lines[1] | Should -Match '#7</a>'
-            $lines[2] | Should -Match 'muted'                                              # empty -> muted dot
-        } else {
-            Write-Warning 'node not found; skipped behavioral render check (data-layer (+2) still asserted)'
-        }
     }
 }
 
@@ -789,19 +722,6 @@ Describe 'ledger-explorer batch view' {
         $txt | Should -Match '"batches"\s*:'
         $txt | Should -Match 'wave5'
         $txt | Should -Match '"batch"\s*:\s*"?5'
-    }
-}
-
-Describe 'ledger-to-html batch column' {
-    BeforeAll { $script:l2h = $PSCommandPath.Replace('review-coverage.Tests.ps1', 'ledger-to-html.ps1') }
-    It 'carries batch in the worktrees data and declares the column' {
-        $db = New-TempDb
-        & sqlite3 $db "INSERT INTO worktree(name,wtype,issue,status,batch) VALUES('issue-9-x','solver',9,'working',7);" | Out-Null
-        $html = Join-Path $TestDrive 'oi.html'
-        & $script:l2h -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
-        $txt = Get-Content $html -Raw
-        $txt | Should -Match '"batch"\s*:\s*"?7'
-        $txt | Should -Match "\{k:'batch'"
     }
 }
 
@@ -1725,24 +1645,6 @@ Describe 'impact + digest render project counts' {
         $db = New-TempDb
         $out = (& $script:dig -Database $db -Repo 'acme/widgets' -Markdown) -join "`n"
         $out | Should -Not -Match 'Projects: \*\*'
-    }
-}
-
-Describe 'ledger-to-html project section' {
-    BeforeAll { $script:l2h = $PSCommandPath.Replace('review-coverage.Tests.ps1','ledger-to-html.ps1') }
-    It 'embeds an open-projects dataset, declares the worktrees project column, and links a worktree to its project slug' {
-        $db = New-TempDb
-        & $script:rc project new -DbPath $db -Slug 'neon' -Name 'Neon Snake' | Out-Null
-        & sqlite3 $db "INSERT INTO phase(project_id,position,name,status) VALUES(1,1,'Scaffold','merged');" | Out-Null
-        & sqlite3 $db "INSERT INTO task(project_id,phase_id,name,status) VALUES(1,1,'t','merged');" | Out-Null
-        & sqlite3 $db "INSERT INTO worktree(name,wtype,status,project) VALUES('planner-neon','planner','working',1);" | Out-Null
-        $html = Join-Path $TestDrive 'proj-dash.html'
-        & $script:l2h -Database $db -Out $html -Repo 'acme/widgets' -NoOpen | Out-Null
-        $txt = Get-Content $html -Raw
-        $txt | Should -Match '"projects"\s*:'
-        $txt | Should -Match 'Neon Snake'
-        $txt | Should -Match "\{k:'project'"
-        $txt | Should -Match '"project"\s*:\s*"neon"'
     }
 }
 

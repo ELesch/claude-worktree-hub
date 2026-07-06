@@ -4,7 +4,7 @@
   interactive HTML explorer and open it in Chrome. No web server — one static file, offline.
 
 .DESCRIPTION
-  The deep counterpart to ledger-to-html.ps1 (which is the lightweight open-items glance).
+  The hub's single ledger dashboard: one interactive, offline, self-contained HTML view.
   This pulls EVERY row from all ledger tables and embeds them into one offline HTML page
   (all CSS/JS inlined, no CDN, works from file://). The page is a small single-page app:
 
@@ -241,6 +241,7 @@ $template = @'
 <title>Ledger Explorer — __REPO__</title>
 <style>
   :root{
+    color-scheme:light dark;   /* let the UA theme native controls (scrollbars, checkboxes, search box) per OS */
     --bg:#0f1115; --bg2:#151922; --sidebar:#12151d; --panel:#fff; --ink:#1c2330;
     --muted:#7b8494; --faint:#aeb6c2; --line:#e6e9ef; --line2:#eef1f6;
     --accent:#3b82f6; --accent-d:#2563eb; --chip:#eef2f7; --drawer:#ffffff;
@@ -433,6 +434,58 @@ $template = @'
     font-size:12.5px;color:#33405a;max-height:280px;overflow:auto}
   footer{grid-column:1/3;display:none}
   .kbd{font:11px/1 monospace;background:#eef1f6;border:1px solid #dfe4ec;border-bottom-width:2px;border-radius:4px;padding:2px 5px;color:#5b6472}
+
+  /* ---------- dark mode — follows the OS / browser prefers-color-scheme (no toggle) ----------
+     Light mode is the default above and is unchanged; this block only applies when the system
+     asks for dark. It flips the :root tokens, then repaints the surfaces/text that were baked as
+     literal light colours, and re-tints the badges so severity/status still read on a dark panel. */
+  @media (prefers-color-scheme: dark){
+    :root{
+      --panel:#171b22; --ink:#e6eaf2; --muted:#8b95a6; --faint:#5f6876;
+      --line:#2a3140; --line2:#222834; --chip:#232a36; --drawer:#171b22;
+    }
+    body{background:#0e1116}
+    code{background:#232a36}
+    th{background:#1b2230;color:#aab4c4}
+    th:hover{background:#222b3a}
+    td.num,.bar .bl{color:#aab4c4}
+    tbody tr:hover,.facet .menu label:hover,#gresults .gr:hover,.attn a:hover{background:#1b2331}
+    .muted{color:#4d5666}
+    .title,.fields .fv,#gresults .gr .t{color:var(--ink)}
+    #gresults,.filters .fsearch,details.facet>summary,.facet .menu,.tile,.card{background:#171b22}
+    .filters .fsearch{color:var(--ink)}
+    details.facet>summary{color:#aab4c4}
+    #gresults .gh,.dhead,.paths .p code{background:#1b2230}
+    .clearf:hover{background:#1a2333}
+    .card h3{color:#cbd3df}
+    .bar .bt{background:#232a36}
+    .bar .bv,.cpy{color:#9aa4b4}
+    .dhead .x,.cpy,.md code,.kbd{background:#232a36}
+    .dhead .x{color:#aab4c4}
+    .dhead .x:hover,.cpy:hover{background:#2b3342}
+    .chip{background:#232a36;color:#c3ccda;border-color:#2f3648}
+    .chip:hover{background:#243250;border-color:#3a4a6b;color:#a8c7fb}
+    .chip.dead,.chip.dead:hover{color:#6b7482;background:#161a21;border-color:#2f3648}
+    .tl .ev::before{border-color:#171b22}
+    .md{color:#c3ccda}
+    .md h1,.md h2,.md h3,.md h4{color:var(--ink)}
+    .md pre{background:#12151d}
+    .longtext{background:#12151d;color:#c3ccda}
+    .kbd{border-color:#2f3648;color:#aab4c4}
+    /* badges: translucent tint + light ink so severity/status still read on a dark panel */
+    .sev-critical{background:rgba(224,36,36,.20);color:#f8b4b4;border-color:rgba(224,36,36,.38)}
+    .sev-high{background:rgba(224,122,23,.20);color:#f8c98a;border-color:rgba(224,122,23,.38)}
+    .sev-medium{background:rgba(217,180,0,.16);color:#ecd77a;border-color:rgba(217,180,0,.32)}
+    .sev-low{background:rgba(59,130,246,.20);color:#a8c7fb;border-color:rgba(59,130,246,.38)}
+    .sev-info,.sev-none,.badge.plain,.st-retired,.st-dismissed,.st-closed,.st-out-of-scope,.st-already-fixed,.st-disabled,.st-pending,.st-planned,.st-skipped,.st-dropped{background:#232a36;color:#9aa4b4}
+    .st-blocked,.st-failed,.st-aborted,.fl-overridden{background:rgba(224,36,36,.20);color:#f8b4b4}
+    .st-proposed,.st-spec-gate,.st-in-process,.st-running,.st-needs-triage,.st-plan-gate,.st-gated,.st-open,.fl-partial{background:rgba(217,180,0,.16);color:#ecd77a}
+    .st-reviewed,.st-working,.st-registered,.st-synced,.st-verified,.st-planning,.st-in-progress,.st-active,.bd-user{background:rgba(59,130,246,.20);color:#a8c7fb}
+    .st-approved,.st-merged,.st-completed,.st-done,.st-still-valid,.st-resolved,.fl-yes,.bd-recon{background:rgba(14,159,110,.20);color:#84e1bc}
+    .st-pr-open,.st-filed{background:rgba(126,58,242,.24);color:#cabffd}
+    .bd-recommendation{background:rgba(217,180,0,.16);color:#ecd77a}
+    .fl-overridden{border-color:rgba(224,36,36,.42)}
+  }
 </style>
 </head>
 <body>
@@ -813,10 +866,10 @@ function renderOverview(){
 
   const im=computeImpact();
   const narrative=`In this window the hub took <b>${im.issuesClosed}</b> issue(s) filed→merged (avg <b>${fmtMin(im.avgCyc)}</b> each, ~${fmtMin(im.avgAppr)} your approval gate), shipped <b>${im.prs}</b> PR(s) across <b>${im.batches}</b> batch(es) at up to <b>${im.peak}-wide</b> parallelism, ran <b>${im.necGates}</b> necessity gate(s) before any code, and fixed <b>${im.hubFixes}</b> problem(s) in its own tooling.`;
-  const istat=(v,l)=>`<div style="text-align:center;padding:2px 16px"><div style="font-size:22px;font-weight:700;color:#1c2330;line-height:1.1">${v}</div><div style="font-size:10.5px;color:var(--muted);margin-top:2px">${l}</div></div>`;
+  const istat=(v,l)=>`<div style="text-align:center;padding:2px 16px"><div style="font-size:22px;font-weight:700;color:var(--ink);line-height:1.1">${v}</div><div style="font-size:10.5px;color:var(--muted);margin-top:2px">${l}</div></div>`;
   const impactBand=`<div class="card" style="margin:0 0 16px;border-left:3px solid var(--accent)">
       <h3>✨ What your hub has done</h3>
-      <div style="font-size:13px;color:#33405a;margin-bottom:11px">${narrative}</div>
+      <div style="font-size:13px;color:var(--ink);margin-bottom:11px">${narrative}</div>
       <div style="display:flex;flex-wrap:wrap;gap:2px;border-top:1px solid var(--line2);padding-top:11px">${
         istat(im.issuesClosed,'issues shipped')+istat(im.prs,'PRs merged')+istat(im.peak+'-wide','peak parallel')+istat(fmtMin(im.avgCyc),'avg cycle')+istat(im.necGates,'necessity gates')+istat(im.findingsTotal+im.recsTotal,'quality items')+istat(im.hubFixes,'hub self-fixes')}</div></div>`;
   document.getElementById('main').innerHTML=`<div class="view">

@@ -70,7 +70,7 @@ but the hub root itself has no working tree (which is intentional — you never 
 ├── new-recon.ps1            <- create + launch a read-only recon (discovery) worktree
 ├── launch-recon-fleet.ps1   <- launch a fleet of recon worktrees in one token burst
 ├── review-coverage.ps1      <- SQLite ledger: topics, findings, issue pipeline, monitor
-├── ledger-to-html.ps1       <- render all open ledger items to a self-contained HTML dashboard
+├── ledger-explorer.ps1      <- render the whole ledger to an interactive offline HTML dashboard (follows OS dark/light)
 ├── hub-lib.ps1              <- shared functions (issue bundle, slug, image download)
 ├── main\                    <- base worktree, tracks the default branch
 ├── agent-*\                 <- one isolated worktree per parallel task (created on demand)
@@ -177,7 +177,7 @@ child worktrees for genuinely large independent pieces. One PR to `main`.
 .\review-coverage.ps1 recommendations                  # solver follow-up backlog
 .\review-coverage.ps1 hub-findings                     # hub-layer problems (prompt/config/script/env): hubfind logs, hub-resolve closes
 .\review-coverage.ps1 consult                          # record an expert consultation + the decision a worktree made (advisory; observable)
-.\ledger-to-html.ps1                                   # render all open items to an HTML dashboard
+.\ledger-explorer.ps1                                  # render the whole ledger to an interactive HTML dashboard (follows OS dark/light)
 ```
 
 ### Merging + optional DB migration
