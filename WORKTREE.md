@@ -12,6 +12,12 @@ or `<defaultBranch>` (your hub's default branch, set in `hub.config.json`).
 These rules **override default behavior**; the only thing that outranks them is a direct instruction from
 the user in your window.
 
+**Shell — PowerShell 7 (`pwsh`).** This hub runs on **PowerShell 7+**, and every hub `.ps1` script uses PS7
+features. Run all hub scripts and your own shell commands under `pwsh` — Claude Code auto-selects it when it
+is on PATH (the hub requires PS7). Do **not** use Windows PowerShell 5.1 (`powershell.exe`), and do **not**
+assume a bash/POSIX shell: the operators (`&&`, `;`), quoting, and path rules differ, and 5.1 mis-parses these
+scripts. If your shell tool turns out to be 5.1 or bash, log a **hub finding** (§7) and carry on in pwsh 7.
+
 ---
 
 ## 1. Standard of work (non-negotiable)
@@ -349,8 +355,9 @@ criteria as carefully as you can, and proceed — don't block.
 ## 7. Hub findings (problems with these instructions / your environment — not the repo's code)
 
 If a problem is with **how this hub is operating you** rather than with the repo you were sent to fix —
-a command or tool that isn't what the prompt implied, the **wrong terminal assumption** (this hub is
-PowerShell, not bash), a wrong configured value, or an unclear/stale standing instruction — that is a
+a command or tool that isn't what the prompt implied, the **wrong terminal assumption** (this hub runs
+**PowerShell 7 / `pwsh`**, not Windows PowerShell 5.1 and not bash), a wrong configured value, or an
+unclear/stale standing instruction — that is a
 **hub finding**, not a code issue. You **cannot** fix the hub from here and you must **not** paper over
 it (§1). Log it so the orchestrator fixes the real artifact for every future worktree, then carry on
 with your task using the correct approach:
