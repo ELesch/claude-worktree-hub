@@ -45,6 +45,7 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 | Default branch | `<defaultBranch>` (from config; default `main`) |
 | Stack | your project's stack |
 | Package manager | `<packageManager>` (from config; default `pnpm`) |
+| Shell | **PowerShell 7 (`pwsh`)** — every `.ps1` script + agent session runs under PS7; `hub-doctor.ps1` blocks if PS7 is absent. See Critical rule #8. |
 | Auth | git uses the `gh` CLI credential helper. Set up via `gh auth setup-git`. |
 
 ## Directory structure
@@ -56,6 +57,7 @@ All repo-specific values come from `hub.config.json` (git-ignored; generated fro
 ├── .launchers\              <- generated per-worktree window launchers (re-runnable)
 ├── .issue-images\           <- issue screenshots downloaded with gh auth (untracked)
 ├── .review\                 <- coverage.db (SQLite ledger: topics, findings, activity; untracked)
+├── .claude\                 <- hub-* expert advisor agents + settings.json (pins PowerShell 7 as the session shell/tool)
 ├── CLAUDE.md                <- this file (hub orchestration doc — durable rules/patterns/lessons)
 ├── HUB-STATE.md             <- LIVE volatile state (current-state one-liner + process notes); @-mention it, update it (not CLAUDE.md)
 ├── WORKTREE.md              <- canonical STANDING RULES copied into every worktree + @-mentioned in its seed prompt
@@ -949,6 +951,14 @@ just merge. The `<verifyCmd>` (e.g. `pnpm verify`)'s migration-check step is a *
    notification-driven loops, or any other orchestration. Accept window pile-up as the price of
    staying on-subscription. There is **no supported headless path** — `new-recon.ps1` had its
    `-Headless` flag removed for this reason; do not reintroduce one.
+8. **Every session runs under PowerShell 7 (`pwsh`).** The hub's `.ps1` scripts use PS7 features, and the
+   readiness check (`hub-doctor.ps1` / `hub-checks.ps1`) **blocks** if PS7 is absent. Claude Code auto-selects
+   `pwsh` when it is on PATH (which the hub requires), so launcher windows (`Start-Process pwsh`) and every
+   agent session resolve to PS7 — never Windows PowerShell 5.1 (`powershell.exe`), never bash. The committed
+   `.claude\settings.json` makes PowerShell the session shell/tool (`CLAUDE_CODE_USE_POWERSHELL_TOOL=1` +
+   `defaultShell: powershell`), so this holds without relying on any per-user setting; worktrees carry the same
+   standard via `WORKTREE.md`. You **cannot** pin the PS *version* through settings — that's PATH + auto-detect —
+   so keeping PS7 first on PATH is what guarantees pwsh over 5.1.
 
 ## Useful project scripts (run inside a worktree)
 

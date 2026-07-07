@@ -93,3 +93,22 @@ Describe 'M6: WORKTREE.md task-solver standing rules' {
         $worktreeMd | Should -Match 'task set -Id'
     }
 }
+
+Describe 'Shell standard: PowerShell 7 (pwsh) is documented and configured hub-wide' {
+    It 'WORKTREE.md steers every worktree to pwsh 7 — not 5.1, not bash' {
+        $worktreeMd | Should -Match 'PowerShell 7'
+        $worktreeMd | Should -Match 'pwsh'
+        $worktreeMd | Should -Match 'powershell\.exe'   # the explicit "not Windows PowerShell 5.1" steer
+    }
+    It 'CLAUDE.md states the PowerShell 7 session standard' {
+        $claude | Should -Match 'PowerShell 7'
+        $claude | Should -Match 'pwsh'
+    }
+    It 'the committed .claude/settings.json pins the PowerShell tool + shell' {
+        $settingsPath = Join-Path $root '.claude\settings.json'
+        Test-Path $settingsPath | Should -BeTrue
+        $s = Get-Content -Raw $settingsPath | ConvertFrom-Json
+        $s.env.CLAUDE_CODE_USE_POWERSHELL_TOOL | Should -Be '1'
+        $s.defaultShell | Should -Be 'powershell'
+    }
+}
