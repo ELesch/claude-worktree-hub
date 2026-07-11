@@ -141,6 +141,39 @@ Describe 'Test-OnPath' {
     }
 }
 
+Describe 'Test-DevDriveVolume' {
+    It 'is false for an empty/blank drive letter' {
+        Test-DevDriveVolume -DriveLetter '' | Should -BeFalse
+    }
+    It 'is false for a multi-character value (not a single drive letter)' {
+        Test-DevDriveVolume -DriveLetter 'E:\pnpm-store' | Should -BeFalse
+    }
+    It 'is false when Get-Volume reports a non-ReFS filesystem' {
+        Mock Get-Volume { [pscustomobject]@{ DriveLetter = 'E'; FileSystemType = 'NTFS' } }
+        Test-DevDriveVolume -DriveLetter 'E' | Should -BeFalse
+    }
+    It 'is false when Get-Volume finds nothing (unmounted/missing drive)' {
+        Mock Get-Volume { $null }
+        Test-DevDriveVolume -DriveLetter 'Z' | Should -BeFalse
+    }
+    It 'is true for a mounted ReFS volume' {
+        Mock Get-Volume { [pscustomobject]@{ DriveLetter = 'E'; FileSystemType = 'ReFS' } }
+        Test-DevDriveVolume -DriveLetter 'E' | Should -BeTrue
+    }
+    It 'accepts a trailing colon' {
+        Mock Get-Volume { [pscustomobject]@{ DriveLetter = 'E'; FileSystemType = 'ReFS' } }
+        Test-DevDriveVolume -DriveLetter 'E:' | Should -BeTrue
+    }
+}
+
+Describe 'Get-PnpmGlobalStoreDir' {
+    It 'returns $null when pnpm is not on PATH (no shell-out)' {
+        Mock Test-OnPath { $false }
+        Get-PnpmGlobalStoreDir | Should -BeNullOrEmpty
+        Should -Invoke Test-OnPath -ParameterFilter { $Name -eq 'pnpm' }
+    }
+}
+
 Describe 'Get-HubReadiness' {
     BeforeAll {
         $script:goodConfig = [pscustomobject]@{
@@ -223,7 +256,7 @@ Describe 'Get-HubReadiness' {
         }
     }
 
-    Context 'a fully healthy config (superpowers preamble + Node base) emits all 21 checks' {
+    Context 'a fully healthy config (superpowers preamble + Node base) emits all 22 checks' {
         BeforeAll {
             $script:fullConfig = [pscustomobject]@{
                 repo = 'acme/widgets'; baseWorktree = 'main'; defaultBranch = 'main'
@@ -243,8 +276,8 @@ Describe 'Get-HubReadiness' {
             Mock Test-Path { $true }   # package.json + WORKTREE.md "present"
             $script:resultsFull = Get-HubReadiness -Config $script:fullConfig -HubRoot 'TestDrive:\hubf'
         }
-        It 'emits exactly 21 checks' {
-            $script:resultsFull.Count | Should -Be 21
+        It 'emits exactly 22 checks' {
+            $script:resultsFull.Count | Should -Be 22
         }
         It 'includes both conditional checks (config-commands + superpowers)' {
             ($script:resultsFull | Where-Object { $_.Name -eq 'config commands match project' }) | Should -Not -BeNullOrEmpty
@@ -354,6 +387,86 @@ Describe 'Get-HubReadiness' {
             ($script:resV | Where-Object { $_.Name -eq 'config commands match project' }).Status | Should -Be 'ok'
         }
     }
+
+    Context 'pnpm store on Dev Drive check' {
+        BeforeAll {
+            Mock Test-GhAuth { $true }
+            Mock Test-GhCredentialHelper { $true }
+            Mock Test-BareRepo { $true }
+            Mock Test-HubGitConfig { $true }
+            Mock Test-BaseWorktree { $true }
+            Mock Test-GitPointer { $true }
+            Mock Test-LedgerSchema { $true }
+            Mock Test-LedgerSeeded { $true }
+            Mock Get-MissingEnvFiles { @() }
+            Mock Test-Path { $true }
+        }
+        It 'does not appear at all when packageManager is not pnpm' {
+            Mock Test-OnPath { $true }
+            $cfg = [pscustomobject]@{ repo = 'acme/widgets'; baseWorktree = 'main'; defaultBranch = 'main'; packageManager = 'npm'; envFiles = @('.env'); complexPromptPreamble = '' }
+            $res = Get-HubReadiness -Config $cfg -HubRoot 'TestDrive:\hubdd0'
+            ($res | Where-Object { $_.Name -eq 'pnpm store on Dev Drive' }) | Should -BeNullOrEmpty
+        }
+        It 'is ok/not-configured when pnpm is used but devDrive is unset' {
+            Mock Test-OnPath { $true }
+            $cfg = [pscustomobject]@{ repo = 'acme/widgets'; baseWorktree = 'main'; defaultBranch = 'main'; packageManager = 'pnpm'; envFiles = @('.env'); complexPromptPreamble = '' }
+            $res = Get-HubReadiness -Config $cfg -HubRoot 'TestDrive:\hubdd1'
+            $c = $res | Where-Object { $_.Name -eq 'pnpm store on Dev Drive' }
+            $c.Status | Should -Be 'ok'
+            $c.Category | Should -Be 'info'
+            $c.Detail | Should -Match 'not configured'
+        }
+        It 'is ok when devDrive is enabled and both the volume and store-dir match' {
+            Mock Test-OnPath { $true }
+            Mock Test-DevDriveVolume { $true }
+            Mock Get-PnpmGlobalStoreDir { 'E:\pnpm-store' }
+            $cfg = [pscustomobject]@{
+                repo = 'acme/widgets'; baseWorktree = 'main'; defaultBranch = 'main'; packageManager = 'pnpm'; envFiles = @('.env'); complexPromptPreamble = ''
+                devDrive = [pscustomobject]@{ enabled = $true; driveLetter = 'E'; pnpmStoreSubdir = 'pnpm-store' }
+            }
+            $res = Get-HubReadiness -Config $cfg -HubRoot 'TestDrive:\hubdd2'
+            $c = $res | Where-Object { $_.Name -eq 'pnpm store on Dev Drive' }
+            $c.Status | Should -Be 'ok'
+            $c.Detail | Should -Match 'E:\\pnpm-store'
+        }
+        It 'is warn when devDrive is enabled but the drive is not a mounted ReFS volume' {
+            Mock Test-OnPath { $true }
+            Mock Test-DevDriveVolume { $false }
+            Mock Get-PnpmGlobalStoreDir { $null }
+            $cfg = [pscustomobject]@{
+                repo = 'acme/widgets'; baseWorktree = 'main'; defaultBranch = 'main'; packageManager = 'pnpm'; envFiles = @('.env'); complexPromptPreamble = ''
+                devDrive = [pscustomobject]@{ enabled = $true; driveLetter = 'E'; pnpmStoreSubdir = 'pnpm-store' }
+            }
+            $res = Get-HubReadiness -Config $cfg -HubRoot 'TestDrive:\hubdd3'
+            $c = $res | Where-Object { $_.Name -eq 'pnpm store on Dev Drive' }
+            $c.Status | Should -Be 'warn'
+            $c.Detail | Should -Match 'not a mounted ReFS Dev Drive'
+        }
+        It 'is warn when the volume is fine but pnpm store-dir points elsewhere' {
+            Mock Test-OnPath { $true }
+            Mock Test-DevDriveVolume { $true }
+            Mock Get-PnpmGlobalStoreDir { 'C:\Users\me\.pnpm-store' }
+            $cfg = [pscustomobject]@{
+                repo = 'acme/widgets'; baseWorktree = 'main'; defaultBranch = 'main'; packageManager = 'pnpm'; envFiles = @('.env'); complexPromptPreamble = ''
+                devDrive = [pscustomobject]@{ enabled = $true; driveLetter = 'E'; pnpmStoreSubdir = 'pnpm-store' }
+            }
+            $res = Get-HubReadiness -Config $cfg -HubRoot 'TestDrive:\hubdd4'
+            $c = $res | Where-Object { $_.Name -eq 'pnpm store on Dev Drive' }
+            $c.Status | Should -Be 'warn'
+            $c.Detail | Should -Match "expected 'E:\\pnpm-store'"
+        }
+        It 'never fails - a misconfigured Dev Drive is only ever a warning' {
+            Mock Test-OnPath { $true }
+            Mock Test-DevDriveVolume { $false }
+            Mock Get-PnpmGlobalStoreDir { $null }
+            $cfg = [pscustomobject]@{
+                repo = 'acme/widgets'; baseWorktree = 'main'; defaultBranch = 'main'; packageManager = 'pnpm'; envFiles = @('.env'); complexPromptPreamble = ''
+                devDrive = [pscustomobject]@{ enabled = $true; driveLetter = 'Z'; pnpmStoreSubdir = 'pnpm-store' }
+            }
+            $res = Get-HubReadiness -Config $cfg -HubRoot 'TestDrive:\hubdd5'
+            (Get-ReadinessVerdict -Results $res).Ready | Should -BeTrue
+        }
+    }
 }
 
 Describe 'external-tool probe guards' {
@@ -387,5 +500,9 @@ Describe 'external-tool probe guards' {
     It 'Test-BaseWorktree short-circuits through Test-OnPath (no git shell-out)' {
         Test-BaseWorktree -HubRoot $TestDrive -Config $null | Should -BeFalse
         Should -Invoke Test-OnPath -ParameterFilter { $Name -eq 'git' }
+    }
+    It 'Get-PnpmGlobalStoreDir short-circuits through Test-OnPath (no pnpm shell-out)' {
+        Get-PnpmGlobalStoreDir | Should -BeNullOrEmpty
+        Should -Invoke Test-OnPath -ParameterFilter { $Name -eq 'pnpm' }
     }
 }

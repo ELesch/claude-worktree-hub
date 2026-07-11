@@ -138,6 +138,48 @@ function Invoke-ConfigPhase {
         }
     }
 
+    # --- optional: pnpm store on a Windows Dev Drive (perf boost for many parallel worktree installs) ---
+    if ($cfg.packageManager -eq 'pnpm') {
+        if ($cfg.devDrive -and $cfg.devDrive.enabled) {
+            Write-Note "Dev Drive already configured (drive $($cfg.devDrive.driveLetter):)."
+        }
+        elseif (Confirm-Action "Set up a shared pnpm store on a Windows Dev Drive? (speeds up many parallel worktree installs)" -DefaultNo) {
+            $existing = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.FileSystemType -eq 'ReFS' })
+            $letter = $null
+            if ($existing.Count -eq 1) {
+                $letter = $existing[0].DriveLetter
+                Write-Note "Found an existing Dev Drive: $letter`:"
+            }
+            elseif ($existing.Count -gt 1) {
+                Write-Host ("    Multiple Dev Drives found: {0}" -f (($existing | ForEach-Object { "$($_.DriveLetter):" }) -join ', ')) -ForegroundColor Yellow
+                $letter = (Read-Host '    Which drive letter to use').Trim().TrimEnd(':')
+            }
+            else {
+                Write-Host '    No Dev Drive found. Creating one needs admin elevation this script cannot perform:' -ForegroundColor Yellow
+                Write-Host '    Settings > System > Storage > Advanced storage settings > Disks & volumes > Create dev drive.' -ForegroundColor Yellow
+                $letter = (Read-Host '    Drive letter once created (blank to skip)').Trim().TrimEnd(':')
+            }
+            if (-not $letter) { Write-Note 'Skipped Dev Drive setup.' }
+            elseif (-not (Test-DevDriveVolume -DriveLetter $letter)) {
+                Write-Note "'$letter`:' is not a mounted ReFS Dev Drive - skipping. Re-run setup-hub.ps1 once it's ready."
+            }
+            else {
+                $subdir = 'pnpm-store'
+                $storeDir = "$letter`:\$subdir"
+                if (-not $DryRun) {
+                    if (-not (Test-OnPath -Name 'pnpm')) { Write-Note "pnpm not on PATH; skipping 'pnpm config set store-dir' - set it by hand once pnpm is installed: pnpm config set store-dir $storeDir --global" }
+                    else {
+                        & pnpm config set store-dir $storeDir --global
+                        Write-Note "pnpm global store-dir set to $storeDir."
+                    }
+                    $devDrive = [pscustomobject]@{ enabled = $true; driveLetter = $letter; pnpmStoreSubdir = $subdir }
+                    $cfg | Add-Member -NotePropertyName devDrive -NotePropertyValue $devDrive -Force
+                    $dirty = $true
+                }
+            }
+        }
+    }
+
     if ($dirty -and -not $DryRun) {
         ($cfg | ConvertTo-Json -Depth 6) | Set-Content -Path $cfgPath -Encoding utf8
         Write-Note 'hub.config.json updated.'
