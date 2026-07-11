@@ -20,7 +20,7 @@
 param(
     [string]$Name,                      # worktree folder name (optional if -Issue is given)
     [int]$Issue = 0,                    # GitHub issue number -> pulls the issue's full resources
-    [int[]]$Issues,                     # grouped wave: 2+ approved issues -> ONE worktree (cluster-<lowest>-..)
+    [string[]]$Issues,                  # grouped wave: 2+ approved issues -> ONE worktree (cluster-<lowest>-..); comma list, quoted or not (ConvertTo-IssueNumbers)
     [string]$Branch,                    # branch to create / check out
     [string]$BaseBranch,               # base for a new branch; defaults to $HubConfig.defaultBranch
     [string]$Repo,                      # repo for issue lookups; defaults to $HubConfig.repo
@@ -40,7 +40,7 @@ if (-not $Repo) { $Repo = $HubConfig.repo }
 if (-not $BaseBranch) { $BaseBranch = $HubConfig.defaultBranch }
 
 # Grouped-wave mode: -Issues 12,15,19 -> one worktree owning all members.
-$grouped = @($Issues | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+$grouped = @(ConvertTo-IssueNumbers $Issues | Where-Object { $_ -gt 0 })
 if ($grouped.Count -eq 1) { throw "Use -Issue <N> for a single issue; -Issues is for a grouped wave of 2+ approved issues." }
 if ($grouped.Count -ge 2 -and $Issue -gt 0) { throw "Pass either -Issue (single) or -Issues (grouped wave), not both." }
 $isGrouped = $grouped.Count -ge 2

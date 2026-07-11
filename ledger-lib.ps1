@@ -11,6 +11,19 @@
 #>
 
 function q([string]$s) { if ($null -eq $s) { return '' } ($s -replace "'", "''") }
+# Parse a -Issues arg into a clean int[]. Accepts BOTH the unquoted PowerShell array-literal form
+# (-Issues 20,21,37,38, which the parser already splits into separate string elements) AND a single
+# quoted comma string (-Issues "20,21,37,38"). Do NOT bind -Issues as [int[]] directly: PowerShell's
+# string->int coercion treats ',' as a thousands separator, so a quoted list silently miscasts to ONE
+# concatenated int ("20,21,37,38" -> 20213738) instead of erroring - a real incident that corrupted
+# ledger rows. Binding as [string[]] and parsing explicitly here makes both call styles work and makes
+# a genuinely malformed element (non-digits) a loud error instead of silent data corruption.
+function ConvertTo-IssueNumbers([string[]]$Issues) {
+    if (-not $Issues) { return @() }
+    $parts = $Issues | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    foreach ($p in $parts) { if ($p -notmatch '^\d+$') { throw "invalid -Issues element '$p' (expected a plain issue number, comma-separated)" } }
+    @($parts | ForEach-Object { [int]$_ } | Sort-Object -Unique)
+}
 # SQL fragment: sanitize a SHORT free-text column for safe single-line, pipe-joined output. Replaces '|' -> '/'
 # (so the field separator survives) AND CR/LF -> space (so an embedded newline can't split one logical row
 # across physical lines and misalign the PowerShell -split). Large markdown columns (spec/plan/brief) are NOT

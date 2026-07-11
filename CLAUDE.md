@@ -1096,3 +1096,42 @@ or the helper scripts — each one cost a debugging cycle.
   `Start-Process` does **not** quote array elements, so a spaced `--title '#42 Auth'` splits and the 2nd word
   (`Auth`) lands in the command-to-run slot → wt tries to run an exe named `Auth` → error `0x80070002` ("the
   system cannot find the file specified"). Put the title/name/prompt inside the launcher, not on the outer line.
+- **A tool installed mid-session doesn't become usable mid-session.** `winget install`, `npm install -g pnpm`
+  + `pnpm setup`, etc. all persist to the **user's registry PATH**, but this orchestrator's already-running
+  process tree (and every child process/tool-call subprocess it spawns — `Bash`, `PowerShell`, background
+  jobs) keeps the **stale PATH snapshot it started with**. The new tool silently "isn't found" even though
+  install succeeded and a *brand-new* terminal window would see it fine. Confirmed for both `sqlite3`
+  (winget) and `pnpm` (`pnpm setup`, which persists `PNPM_HOME` + a `%PNPM_HOME%\bin` PATH entry). Until the
+  orchestrator session itself is restarted, **every single command** that needs the new tool — including
+  ones that only *spawn a child* that needs it (e.g. `new-worktree.ps1 -Install` shelling out to `pnpm`) —
+  must prefix the fix in-line, because tool-call shell state does **not** persist between calls either:
+  `$env:Path = "<toolDir>;$env:Path"` (PowerShell) / `export PATH="<toolDir>:$PATH"` (bash). This bit a real
+  provisioning run hard: 13 parallel background `new-worktree.ps1 -Install` jobs all reported exit code 0
+  ("completed") but had silently done **nothing**, because the missing-PATH error threw immediately and the
+  misleading clean exit code masked it — caught only by checking `git worktree list` against ground truth
+  instead of trusting the notifications. **Don't trust a clean exit code alone after installing a new CLI
+  mid-session — verify the actual output/side-effect happened.**
+- **Windows Dev Drive + a shared `pnpm` store fixes parallel-worktree install contention.** Running many
+  `npm install`s concurrently (one per freshly-provisioned worktree, e.g. firing a batch/cluster wave) causes
+  severe CPU/I/O contention on Windows — each install looks "stuck" but is just very slow (confirm via
+  `Get-Process node` CPU-seconds climbing over repeated checks, not a hang). Two changes fix this together:
+  (1) switch the hub to **pnpm** (`hub.config.json` → `packageManager`/`installCmd`/`verifyCmd`/`testCmd`,
+  already defaulted to pnpm in `hub.config.example.json`) so installs hardlink from one **content-addressable
+  store** instead of each worktree writing a full independent `node_modules` copy; (2) put that store on a
+  **Windows Dev Drive** — a `.vhdx` file formatted ReFS and mounted as its own drive letter, which gets
+  automatic Defender exclusions and faster small-file I/O, and is quick to create/delete since it's just a
+  file. Creating one needs **admin elevation the orchestrator session cannot perform** — hand it to the user:
+  Settings → System → Storage → Advanced storage settings → Disks & volumes → Create dev drive. **Gotcha:**
+  the wizard can silently stall partway, leaving the VHDX attached (visible as a new disk in `Get-Disk`, GPT,
+  right size) but with only the auto-created Reserved/MSR partition and **no formatted volume or drive
+  letter** — `Get-Volume -DriveLetter <X>` comes back empty even though the disk exists. Verify with
+  `Get-Disk` / `Get-Partition -DiskNumber N` / `Get-Volume` before assuming it's ready; if the wizard stalled,
+  have the user reopen Settings and finish formatting the listed virtual disk. Once mounted, point pnpm at it
+  once, hub-wide: `pnpm config set store-dir <Drive>:\pnpm-store --global`. **Migration gotcha:** pnpm's
+  strict, isolated `node_modules` linking (unlike npm's flat hoisting) can surface **phantom dependencies** —
+  a package imported directly in source but only ever installed transitively (e.g. via another package's own
+  dependency) builds fine under npm and fails `Module not found` under pnpm. Verify a full `install` +
+  production `build` + test suite in the **base worktree first**, fix any phantom-dependency declarations
+  there, and only then roll the same `package.json` fix out (uncommitted is fine, mirror it into each
+  worktree's working tree) to already-provisioned worktrees so their installs don't each rediscover the same
+  break.

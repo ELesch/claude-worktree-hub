@@ -41,7 +41,7 @@ param(
     [string]$Worktree, [string]$WType, [string]$Event, [string]$Detail,
     [string]$Topic, [string]$Title, [string]$Severity = 'Medium', [string]$Category, [string]$Suggestion,
     [string]$Status = 'proposed',
-    [int]$Issue, [int[]]$Issues, [string]$Branch, [int]$Pr, [int]$Batch, [string]$Area, [string]$Note,   # -Issues: grouped-wave membership; -Batch: batch link (register)
+    [int]$Issue, [string[]]$Issues, [string]$Branch, [int]$Pr, [int]$Batch, [string]$Area, [string]$Note,   # -Issues: grouped-wave membership (comma list, quoted or not - see ConvertTo-IssueNumbers); -Batch: batch link (register)
     [string]$Verdict, [string]$Scope, [string]$FixedBy, [string]$Confidence, [string]$Related, [string]$DependsOn,
     [string]$Targets, [string]$Reads, [string]$Effort, [string]$Track,   # issue-review fields
     [int]$MaxIssues = 4, [int]$MaxFiles = 8,                              # issue clusters: per-cluster caps
@@ -439,7 +439,7 @@ CREATE INDEX IF NOT EXISTS ix_task_target_task ON task_target(task_id);
         $wt = q $Worktree; $wt2 = q $WType
         # Grouped wave: -Issues 12,15,19 records the lowest member as worktree.issue (display/back-compat)
         # plus one worktree_issue row per member (the full membership). Single -Issue is unchanged (no join rows).
-        $members = @($Issues | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+        $members = @(ConvertTo-IssueNumbers $Issues | Where-Object { $_ -gt 0 })
         $primary = if ($members.Count) { [int]$members[0] } else { $Issue }
         $bCol = if ($Batch -gt 0) { ',batch' } else { '' }
         $bVal = if ($Batch -gt 0) { ",$Batch" } else { '' }
