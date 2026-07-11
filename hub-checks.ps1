@@ -73,6 +73,28 @@ function Test-OnPath {
     [bool](Get-Command $Name -ErrorAction SilentlyContinue)
 }
 
+function Test-DevDriveVolume {
+    <# True if the given drive letter is a mounted ReFS volume (a Windows Dev Drive). Get-Volume
+       is a built-in PS cmdlet, not an external tool on PATH, but -ErrorAction SilentlyContinue
+       keeps a bad/blank letter from throwing under $ErrorActionPreference='Stop'. #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$DriveLetter)
+    if (-not $DriveLetter) { return $false }
+    $letter = $DriveLetter.Trim().TrimEnd(':')
+    if ($letter.Length -ne 1) { return $false }
+    $vol = Get-Volume -DriveLetter $letter -ErrorAction SilentlyContinue
+    return [bool]($vol -and $vol.FileSystemType -eq 'ReFS')
+}
+
+function Get-PnpmGlobalStoreDir {
+    <# Current global `pnpm config get store-dir`, or $null if pnpm isn't on PATH / unset.
+       Short-circuits through Test-OnPath first (same guard every tool-shelling probe here uses)
+       so a missing pnpm can't throw CommandNotFoundException under $ErrorActionPreference='Stop'. #>
+    if (-not (Test-OnPath -Name 'pnpm')) { return $null }
+    $v = (& pnpm config get store-dir --global 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $v -or $v -eq 'undefined') { return $null }
+    return $v.Trim()
+}
+
 function Test-GhAuth {
     & gh auth status *> $null
     return ($LASTEXITCODE -eq 0)
@@ -179,6 +201,32 @@ function Get-HubReadiness {
         $pmOk = Test-OnPath -Name $pm
         $r.Add( (New-CheckResult -Name "package manager ($pm)" -Category prereq -Status (& $st $pmOk 'ok' 'warn') `
                     -Detail $(if ($pmOk) { 'found' } else { 'not found' }) -Fix "Install $pm (e.g. corepack enable)") )
+    }
+
+    # --- optional: pnpm store on a Windows Dev Drive (perf boost for many parallel worktree installs) ---
+    # Non-blocking (always 'ok' or 'warn', never 'fail') - this is a speed optimization, not a requirement.
+    if ($pm -eq 'pnpm') {
+        $dd = if ($Config) { $Config.devDrive } else { $null }
+        if ($dd -and $dd.enabled) {
+            $letter = $dd.driveLetter
+            $subdir = if ($dd.pnpmStoreSubdir) { $dd.pnpmStoreSubdir } else { 'pnpm-store' }
+            $expected = "$($letter.TrimEnd(':'))`:\$subdir".TrimEnd('\')
+            $volOk = Test-DevDriveVolume -DriveLetter $letter
+            $actual = Get-PnpmGlobalStoreDir
+            $storeOk = [bool]($actual -and ($actual.TrimEnd('\') -ieq $expected))
+            $ddOk = $volOk -and $storeOk
+            $detail =
+                if ($ddOk) { "store-dir -> $expected" }
+                elseif (-not $volOk) { "drive $letter`: is not a mounted ReFS Dev Drive" }
+                else { "pnpm store-dir is '$actual', expected '$expected'" }
+            $r.Add( (New-CheckResult -Name 'pnpm store on Dev Drive' -Category info -Status (& $st $ddOk 'ok' 'warn') `
+                        -Detail $detail -Fix "pnpm config set store-dir $expected --global  (create the Dev Drive first if missing: Settings > System > Storage > Advanced storage settings > Disks & volumes > Create dev drive)") )
+        }
+        else {
+            $r.Add( (New-CheckResult -Name 'pnpm store on Dev Drive' -Category info -Status ok `
+                        -Detail 'not configured (optional - speeds up many parallel worktree installs)' `
+                        -Fix 'Re-run setup-hub.ps1 to opt in, or see CLAUDE.md Lessons learned') )
+        }
     }
 
     # --- hub artifacts ---

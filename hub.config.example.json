@@ -8,6 +8,11 @@
   "verifyCmd": "pnpm run verify",
   "testCmd": "pnpm test",
   "envFiles": [".env", ".env.test", ".env.local"],
+  "devDrive": {
+    "enabled": false,
+    "driveLetter": "",
+    "pnpmStoreSubdir": "pnpm-store"
+  },
   "launch": {
     "permissionMode": "auto",
     "effort": "max",

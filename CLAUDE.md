@@ -1111,7 +1111,12 @@ or the helper scripts — each one cost a debugging cycle.
   misleading clean exit code masked it — caught only by checking `git worktree list` against ground truth
   instead of trusting the notifications. **Don't trust a clean exit code alone after installing a new CLI
   mid-session — verify the actual output/side-effect happened.**
-- **Windows Dev Drive + a shared `pnpm` store fixes parallel-worktree install contention.** Running many
+- **Windows Dev Drive + a shared `pnpm` store fixes parallel-worktree install contention — now a wired-in
+  `setup-hub.ps1` option, not just a manual pattern.** `setup-hub.ps1`'s config phase offers to set this up
+  (detects an existing Dev Drive, or walks you through creating one, then runs `pnpm config set store-dir
+  --global` and records `hub.config.json` → `devDrive: {enabled, driveLetter, pnpmStoreSubdir}`);
+  `hub-doctor.ps1` reports its status as a non-blocking **Optional** check ("pnpm store on Dev Drive").
+  Running many
   `npm install`s concurrently (one per freshly-provisioned worktree, e.g. firing a batch/cluster wave) causes
   severe CPU/I/O contention on Windows — each install looks "stuck" but is just very slow (confirm via
   `Get-Process node` CPU-seconds climbing over repeated checks, not a hang). Two changes fix this together:
