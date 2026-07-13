@@ -2,7 +2,8 @@
   hub-lib.ps1 - shared helpers for the claude-worktree-hub.
   Dot-source it:  . "$PSScriptRoot\hub-lib.ps1"
   Functions: ConvertTo-Slug, Get-IssueAttachmentUrls, Save-IssueImages,
-             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt, Resolve-NewRepoSpec, Resolve-ProjectCommands, Test-DeploymentBootstrapped, Add-HubExclude, Copy-HubExperts
+             ConvertTo-LocalLinks, Save-IssueBundle, Save-IssuesIndex, Save-TaskBundle, New-TaskSeedPrompt, New-PlannerSeedPrompt,
+             Get-RoutedPersona, New-SolverSeedPrompt, New-GroupedSeedPrompt, Resolve-NewRepoSpec, Resolve-ProjectCommands, Test-DeploymentBootstrapped, Add-HubExclude, Copy-HubExperts
   Requires $HubConfig in scope: dot-source hub-config.ps1 before hub-lib.ps1.
 #>
 
@@ -238,6 +239,7 @@ function Save-IssueBundle {
         Images    = $map
         Title     = $j.title
         Number    = $j.number
+        Labels    = @($j.labels | ForEach-Object { $_.name })
     }
 }
 
@@ -405,6 +407,77 @@ headless 'claude --print' (it bills off-subscription).
      & "$Hub\review-coverage.ps1" progress -Worktree $Folder -Status spec-gate
    Present your key decisions + the phase/task breakdown as a completion report (format-report.ps1) and WAIT
    for my approval. Do NOT fire any phase, spawn any task worktree, or write product code.
+
+Begin.
+"@
+}
+
+function Get-RoutedPersona {
+    <# Route an issue to the stage-one product-necessity persona per CLAUDE.md's label table
+       ("Product-necessity gate (stage one)"): UX/a11y/copy -> hub-product-user; perf/tech-debt/
+       security/deps/observability/tests/tooling -> hub-product-maintenance; else the default,
+       hub-product-owner. Pure/string-only so it is unit-testable. #>
+    param([string[]]$Labels = @())
+    $userWords = @('a11y', 'accessibility', 'ux', 'ui', 'design', 'onboarding', 'copy', 'error-message', 'usability')
+    $maintWords = @('performance', 'perf', 'refactor', 'tech-debt', 'techdebt', 'security', 'deps', 'dependencies',
+                    'observability', 'tests', 'testing', 'tooling', 'infra', 'ci')
+    $l = @($Labels | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
+    if (@($l | Where-Object { $userWords -contains $_ }).Count -gt 0) { return 'hub-product-user' }
+    if (@($l | Where-Object { $maintWords -contains $_ }).Count -gt 0) { return 'hub-product-maintenance' }
+    return 'hub-product-owner'
+}
+
+function New-SolverSeedPrompt {
+    <# The canonical autonomous (simple-track) solver seed prompt from CLAUDE.md ("the canonical
+       autonomous (simple-track) solver prompt"). Pure/string-only so it is unit-testable; emitted
+       into the launcher by new-worktree.ps1 for a single -Issue worktree. #>
+    param(
+        [Parameter(Mandatory)][int]$Issue, [Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Branch,
+        [Parameter(Mandatory)][string]$Repo, [string]$Persona = 'hub-product-owner'
+    )
+    return @"
+@WORKTREE.md
+@ISSUE.md
+
+You are the autonomous solver for GitHub issue #$Issue (repo $Repo).
+Worktree: $Folder   Branch: $Branch
+
+WORKTREE.md (above) is your operating manual - follow it. ISSUE.md (above) is your brief.
+Where WORKTREE.md shows <FOLDER>/<BRANCH>/<N>/<M>, use this worktree's values ($Folder / $Branch / $Issue / the PR you open).
+
+Stage one (before any code): run the stage-one product-necessity gate in WORKTREE.md - consult $Persona, curating the issue + current code + origin + PRODUCT.md, to confirm this is real, necessary, and right-sized. HALT or ask me per that section if it isn't.
+
+Before the PR (stage two): run the pre-PR output-review gate (WORKTREE.md section 6b) - prove the fix works (a test that fails without it, passes with it) and get an independent hub-reviewer code review of your diff; resolve what it raises and re-verify, then open the PR.
+
+Begin.
+"@
+}
+
+function New-GroupedSeedPrompt {
+    <# The canonical grouped-wave solver seed prompt from CLAUDE.md ("Grouped-wave solver prompt").
+       Pure/string-only so it is unit-testable; emitted into the launcher by new-worktree.ps1 for a
+       -Issues N,M,... worktree. #>
+    param(
+        [Parameter(Mandatory)][int[]]$Issues, [Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Branch,
+        [Parameter(Mandatory)][string]$Repo, [string]$Persona = 'hub-product-owner'
+    )
+    $mentions = ($Issues | ForEach-Object { "@ISSUE-$_.md" }) -join "`n"
+    $numList = ($Issues | ForEach-Object { "#$_" }) -join ', '
+    return @"
+@WORKTREE.md
+@ISSUES.md
+$mentions
+
+You are the autonomous solver for a GROUPED WAVE of GitHub issues $numList (repo $Repo) - same area.
+Worktree: $Folder   Branch: $Branch
+
+WORKTREE.md (above) is your operating manual - follow it, especially section 2a "Grouped waves". ISSUES.md is the wave cover sheet; each ISSUE-<n>.md is that member's full brief (all force-included above).
+
+You own ALL of these issues in this one worktree. Implement each member's fix on this branch, then open ONE PR whose body has one ``Fixes #<n>`` line per member ($numList) so they all auto-close on merge. DO NOT merge.
+
+Stage one (before any code): run the stage-one product-necessity gate (WORKTREE.md section 6a) ONCE for the wave, routed to $Persona, judging EACH member. Drop or ask about any member the persona flags as not-necessary (per section 2a) - do not halt the whole wave.
+
+Before the PR (stage two): run the pre-PR output-review gate (WORKTREE.md section 6b) ONCE over the combined diff - prove each member's fix works and get an independent hub-reviewer review that confirms every member's acceptance criteria; resolve what it raises and re-verify, then open the single PR.
 
 Begin.
 "@

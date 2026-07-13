@@ -120,6 +120,53 @@ Describe 'Test-DeploymentBootstrapped' {
     }
 }
 
+Describe 'Get-RoutedPersona' {
+    It 'defaults to hub-product-owner with no labels' {
+        Get-RoutedPersona -Labels @() | Should -Be 'hub-product-owner'
+    }
+    It 'routes a11y/ux labels to hub-product-user' {
+        Get-RoutedPersona -Labels @('bug', 'a11y') | Should -Be 'hub-product-user'
+        Get-RoutedPersona -Labels @('UX') | Should -Be 'hub-product-user'
+    }
+    It 'routes perf/security/tests/deps labels to hub-product-maintenance' {
+        Get-RoutedPersona -Labels @('performance') | Should -Be 'hub-product-maintenance'
+        Get-RoutedPersona -Labels @('security', 'bug') | Should -Be 'hub-product-maintenance'
+        Get-RoutedPersona -Labels @('tests') | Should -Be 'hub-product-maintenance'
+    }
+    It 'falls back to hub-product-owner for an unrecognized label' {
+        Get-RoutedPersona -Labels @('needs-triage') | Should -Be 'hub-product-owner'
+    }
+}
+
+Describe 'New-SolverSeedPrompt' {
+    It 'force-includes WORKTREE.md and ISSUE.md and names the routed persona' {
+        $p = New-SolverSeedPrompt -Issue 42 -Folder 'issue-42-foo' -Branch 'fix/issue-42-foo' -Repo 'me/app' -Persona 'hub-product-user'
+        $p | Should -Match '(?m)^@WORKTREE\.md\r?$'
+        $p | Should -Match '(?m)^@ISSUE\.md\r?$'
+        $p | Should -Match 'issue #42'
+        $p | Should -Match 'issue-42-foo'
+        $p | Should -Match 'fix/issue-42-foo'
+        $p | Should -Match 'consult hub-product-user'
+        $p | Should -Match 'pre-PR output-review gate'
+    }
+    It 'defaults the persona to hub-product-owner' {
+        (New-SolverSeedPrompt -Issue 1 -Folder 'issue-1-x' -Branch 'fix/issue-1-x' -Repo 'me/app') | Should -Match 'consult hub-product-owner'
+    }
+}
+
+Describe 'New-GroupedSeedPrompt' {
+    It 'force-includes ISSUES.md and one ISSUE-<n>.md per member, and lists every Fixes # target' {
+        $p = New-GroupedSeedPrompt -Issues @(12, 15, 19) -Folder 'cluster-12-foo' -Branch 'fix/cluster-12-foo' -Repo 'me/app' -Persona 'hub-product-maintenance'
+        $p | Should -Match '(?m)^@ISSUES\.md\r?$'
+        $p | Should -Match '(?m)^@ISSUE-12\.md\r?$'
+        $p | Should -Match '(?m)^@ISSUE-15\.md\r?$'
+        $p | Should -Match '(?m)^@ISSUE-19\.md\r?$'
+        $p | Should -Match '#12, #15, #19'
+        $p | Should -Match 'routed to hub-product-maintenance'
+        $p | Should -Match 'DO NOT merge'
+    }
+}
+
 Describe 'hub-lib sqlite readers set a busy-timeout' {
     # Get-UnapprovedIssues reads the ledger on the grouped-provisioning / batch approval-recheck path, racing
     # solver worktrees writing it — the same concurrency exposure ledger-lib was hardened for. Every hub-lib
