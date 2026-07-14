@@ -41,6 +41,11 @@ Work to the standard of a **professional app-development team**:
 3. Run `<installCmd>` (e.g. `pnpm install` — fresh worktree has no `node_modules`), then mark yourself
    working on the monitor:
    `& <hub>\review-coverage.ps1 progress -Worktree <FOLDER> -Status working`
+   *(pnpm ≥10/11 gotcha: if `pnpm install` prints `[ERR_PNPM_IGNORED_BUILDS]` and exits 1, run `pnpm
+   approve-builds --all` once, then re-run install. pnpm blocks dependency build scripts by default, but the
+   toolchain's native binaries (esbuild via vite/vitest, better-sqlite3, …) genuinely need their postinstall —
+   and pnpm's verify-deps-before-run otherwise re-trips the same block on `<verifyCmd>`/tests. Provisioning
+   with `-Install` normally does this for you; this is the fallback if you self-installed.)*
 4. Investigate the **root cause**, then implement the fix following repo conventions. (Issue-specific
    guidance is in the launch prompt.)
 5. Validate with `<verifyCmd>` (e.g. `pnpm verify` — typecheck + lint) and **run/add tests that genuinely

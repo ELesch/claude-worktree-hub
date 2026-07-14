@@ -312,7 +312,23 @@ if ($Install) {
     if ($pm -ne 'none' -and (Get-Command $pm -ErrorAction SilentlyContinue)) {
         Write-Host "==> Running $($HubConfig.installCmd) in '$Name'..." -ForegroundColor Cyan
         Push-Location $WtPath
-        try { & cmd /c $HubConfig.installCmd; if ($LASTEXITCODE -ne 0) { Write-Host "$($HubConfig.installCmd) exited $LASTEXITCODE" -ForegroundColor Yellow } }
+        try {
+            & cmd /c $HubConfig.installCmd
+            # pnpm >=10/11 refuses to run dependency build scripts by default (ERR_PNPM_IGNORED_BUILDS) and
+            # EXITS 1 even though node_modules is populated - and its verify-deps-before-run (default ON)
+            # re-runs install before every `pnpm run <script>`/`pnpm test`, so the same block then fails
+            # `pnpm verify`/`pnpm test` BEFORE they execute. The toolchain's native binaries (esbuild via
+            # vite/vitest, better-sqlite3, ...) genuinely need their postinstall, so approve the pending
+            # builds non-interactively (this writes pnpm-workspace.yaml `allowBuilds` - pnpm's real
+            # mechanism; the package.json `pnpm.onlyBuiltDependencies` field is NOT honored in pnpm 11) and
+            # re-install so a clean exit code reflects the healed state. No-op for a repo with no build-script
+            # deps. Verified against pnpm 11.11.0. (hub finding #5)
+            if ($pm -eq 'pnpm') {
+                & cmd /c 'pnpm approve-builds --all'
+                & cmd /c $HubConfig.installCmd
+            }
+            if ($LASTEXITCODE -ne 0) { Write-Host "$($HubConfig.installCmd) exited $LASTEXITCODE" -ForegroundColor Yellow }
+        }
         finally { Pop-Location }
     }
     else { Write-Host "==> '$pm' not found on PATH; skipping install. Run '$($HubConfig.installCmd)' inside '$Name' manually." -ForegroundColor Yellow }
