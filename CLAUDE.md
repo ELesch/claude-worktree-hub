@@ -236,6 +236,9 @@ every open GitHub issue flows through the same review discipline before it earns
    simple|complex -Verdict still-valid [-Reads .. -Related .. -DependsOn ..]`**, which records **structured
    owned/read paths** in `issue_target`, the review fields, and overlap edges in `issue_link`, setting
    `review_status='reviewed'`. Subagents write ONLY to the ledger (no code, no GitHub, no PRs).
+   *No Agent tool in this session?* The fan-out doesn't lapse — review the issues sequentially yourself
+   (same reads, same `issue record-review` calls) and say so in the summary; see sld-conventions
+   § Review Runtime for the house-wide degradation rule (added 2026-08-13).
 3. **You approve** — `issue list -Status reviewed` → `issue approve -Id N` (or `issue dismiss`). This is the
    **human checkpoint**; `approved` is what the worktree gate requires.
 4. **`issue next -N k`** — the **overlap-aware selector**: from `approved` issues (user-origin first, then by
